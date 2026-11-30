@@ -96,21 +96,13 @@ function toggle() {
   go(isHome() ? "term" : "home");
 }
 
-// Left drawer (spaces / agents lists). Same node + same view again closes it.
+// Left drawer (spaces / agents lists / Files). Same node + same view again closes it.
 function drawerTo(child, sort) {
   const d = find(layout(), "drawer"), b = find(layout(), "drawer-body");
   if (d && !d.hidden && b?.active === child && (!sort || shared("agents.sort") === sort)) { run("layout.hide", { id: "drawer" }); return; }
   if (sort) setShared("agents.sort", sort);
   run("layout.select", { stack: "drawer-body", child });
   run("layout.show", { id: "drawer" });
-}
-
-// Right panel (Files / Changes), the same one the tab bar buttons drive.
-function panelTo(child) {
-  const p = find(layout(), "panel"), b = find(layout(), "panel-body");
-  if (p && !p.hidden && b?.active === child) { run("layout.hide", { id: "panel" }); return; }
-  run("layout.select", { stack: "panel-body", child });
-  run("layout.show", { id: "panel" });
 }
 
 function closeSide() {
@@ -124,7 +116,18 @@ const enter = (fn) => () => { go("term"); if (fn) fn(); };
 const ROSTER = () => drawerTo("d-agents", "grouped");
 const MISSIONS = () => drawerTo("d-agents", "priority");
 const SQUADS = () => drawerTo("d-spaces");
-const BASE = () => panelTo("changes");
+// 基建 opens Files (left) and Changes (right) together; one state, so it never flips just one side.
+function baseOn() {
+  const d = find(layout(), "drawer"), db = find(layout(), "drawer-body"), p = find(layout(), "panel"), pb = find(layout(), "panel-body");
+  return Boolean(d && !d.hidden && db?.active === "d-files" && p && !p.hidden && pb?.active === "changes");
+}
+const BASE = () => {
+  if (baseOn()) { run("layout.hide", { id: "drawer" }); run("layout.hide", { id: "panel" }); return; }
+  run("layout.select", { stack: "drawer-body", child: "d-files" });
+  run("layout.show", { id: "drawer" });
+  run("layout.select", { stack: "panel-body", child: "changes" });
+  run("layout.show", { id: "panel" });
+};
 const DEPOT = () => run("mod.open", { name: "picker" });
 
 // TERMINAL node-map popup: an overlay opened by the house button / prts.nav, closed by Esc, a click outside, or a node.
@@ -565,7 +568,7 @@ export default class Prts extends View {
   // The popup: node map 首頁 編隊 幹員 終端 基建 任務, dark translucent like the game's top area.
   navpop() {
     const root = layout();
-    const d = find(root, "drawer"), db = find(root, "drawer-body"), p = find(root, "panel"), pb = find(root, "panel-body");
+    const d = find(root, "drawer"), db = find(root, "drawer-body");
     const open = d && !d.hidden ? db?.active : null;
     const sort = shared("agents.sort");
     const alert = agents().some((a) => a.status === "blocked" || a.status === "done");
@@ -574,7 +577,7 @@ export default class Prts extends View {
       { zh: "編隊", icon: "mods/prts/icon-squads.svg", up: true, on: open === "d-spaces", act: SQUADS },
       { zh: "幹員", icon: "mods/prts/icon-ops.svg", on: open === "d-agents" && sort === "grouped", alert, act: ROSTER },
       { zh: "終端", icon: "mods/prts/diamond.svg", up: true, current: true, act: () => { closeSide(); startHere(); } },
-      { zh: "基建", icon: "mods/prts/icon-base.svg", up: true, on: Boolean(p && !p.hidden && pb?.active === "changes"), act: BASE },
+      { zh: "基建", icon: "mods/prts/icon-base.svg", up: true, on: baseOn(), act: BASE },
       { zh: "任務", icon: "mods/prts/icon-maze.svg", on: open === "d-agents" && sort !== "grouped", act: MISSIONS },
     ];
     const on = this.phase === 1;

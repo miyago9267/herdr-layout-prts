@@ -131,17 +131,18 @@ export default class Tabs extends View {
     const lightsPadding = w?.platform === "macos" && w.titlebar === "none" && !w.fullscreen && root?.traffic_lights
       ? Math.max(10, (root.traffic_lights[0] + 64) / settings().zoom - (sidebar?.hidden ? 0 : sidebar?.size?.px ?? 0))
       : 10;
-    const panel = find(root, "panel"), body = find(root, "panel-body");
+    const panel = find(root, "panel"), body = find(root, "panel-body"), drawer = find(root, "drawer"), drawerBody = find(root, "drawer-body");
     const enabled = shared("workspace.panels") ?? ["files", "changes"];
-    this.syncPanel(space, panel, body, enabled);
+    this.syncPanel(space, panel, body, enabled.filter(id => id !== "files"));
     const panelButton = (id, label, icon) => {
-      const on = panel && !panel.hidden && body?.active === id;
+      const files = id === "files", host = files ? drawer : panel, stack = files ? "drawer-body" : "panel-body", child = files ? "d-files" : id;
+      const on = host && !host.hidden && (files ? drawerBody : body)?.active === child;
       return h_flex().id(`panel-${id}`).h(28).px(9).gap(5).flex_none().items_center()
         .font_family(MONO).text_size(11).bg(on ? PAPER : "#ffffff12").text_color(on ? INK : "#ffffffa6")
         .hover(s => s.bg(on ? "#f6f5f1f6" : "#ffffff24")).on_mouse_down("left", stop)
         .on_click(() => {
-          if (on) run("layout.hide", { id: "panel" });
-          else { run("layout.select", { stack: "panel-body", child: id }); run("layout.show", { id: "panel" }); }
+          if (on) run("layout.hide", { id: host.id });
+          else { run("layout.select", { stack, child }); run("layout.show", { id: host.id }); }
         }).child(svg(icon).size(14)).child(label);
     };
     return h_flex().size_full().min_w(0).px(8).pl(lightsPadding).gap(4).items_center().bg("#05080ed9").border_b(1).border_color("#ffffff1f")
