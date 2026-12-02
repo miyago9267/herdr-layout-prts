@@ -13,15 +13,15 @@ A Herdr layout styled after a tactical-game operator terminal: a HOME screen of 
 - Node map popup, full width, 300px, `#05080eeb`, under the bar: a horizontal spine (36px band `#ffffff0a` with a 1px line at 152px) carrying six nodes 150px wide, 28px apart: 首頁 (home), 編隊 (squads), 幹員 (operators), 終端 (terminal, current), 基建 (base), 任務 (missions). Each node is a circle on the spine with a dashed stem to an icon and a label, alternating above (編隊, 終端, 基建) and below (首頁, 幹員, 任務). 終端 is larger, with two concentric rings (170px and 104px) and a diamond icon. Caption `PRTS // NODE MAP` bottom-right in 10px mono.
 - Floating card bottom-right, 230px, only while another agent is blocked or done: dark 22px strip "前往上一次作戰" over a paper slab with the space name and 需介入 / 已完成.
 
-**HOME**
-- 64px top strip: search / notes / settings icons at left; date, clock and two counters (理智 n/max, 龍門幣) at right.
-- Right column 734px of flat square slabs, paper `#ecebe7f0` with a dark edge, Hiragino Sans W8 titles:
-- Fake perspective, after the game's slanted tile group (Herdr cannot rotate or skew live UI): each slab has a slanted SVG plate behind it (`tilt.js`, `#a9cde6`): a bright 4px top edge rising to the right, a translucent wedge past the right side, a thin drop along the bottom, the right side up to 12px taller. Tiles further right sit lower (幹員 11px, 基建 6px, 倉庫 12px) and rows are 10px apart. Text stays straight; clicks and counts are unchanged.
-  - 終端 (wide): working agents count, 運行 / total, active tab, status dot.
-  - 編隊 (spaces count) and 幹員 (agents count), side by side, with line-art icons.
-  - 調度 (tan `#b88a50f2`): 等待 (blocked) and 完成 (done) counts, red clock badge when something is blocked.
-  - 任務, 基建 (git branch of the active terminal), 倉庫 (dark slab, terminal count).
-- Bottom-left VOICE card (520x108): the most urgent agent's space and title; dim line when no agent reports.
+**HOME** (laid out on the designer's 1512x982 frame, scaled to the window; no top bar content)
+- 40px transparent header: drags the window, leaves the traffic lights free. No icons, no resources: only a date line above the terminal tile (`YYYY/MM/DD HH:mm`, Kode Mono Bold 16px `#eff3f3` if installed else Geist Mono, 178px and 244px rules at 3px).
+- Right cluster, white tiles `#fbfbfb` (tan `#b69766` for 調度 / 待處理, dark `#363636cc` 倉庫, a decorative dark block), titles in AaXingGui (Hiragino Sans W8 when it is not installed), flat `#3c3c3c`:
+  - 終端 (597x200): dark block with the working-agent count (84px, hard 8px shadow), 運行/total strip, 當前 arrow tag, active tab name, space / machine in small gray text, status label with blinking diamond.
+  - 編隊 (spaces count + caption) and 幹員 (角色管理, agents count), with the designer's stripe marks; a dark decorative block beside them.
+  - 調度 and 待處理: 等待 (blocked) and 完成 (done); red 需介入 badge and blinking diamond when something is blocked, else 全員正常.
+  - 任務 (nine cells, one lit per working agent), 基建 (git branch, tab-count badge), 倉庫 (terminal count).
+- Left cluster, tilted the other way: VOICE (most urgent agent), BREAKING NEWS (newest agent that is done or blocked, else a dim line), 好友, 檔案.
+- Perspective, after the game's: every tile is a quad drawn with `paint_path`. Right cluster: vanishing point to the left, horizon at y=470 of the frame, `k = 0.14` (top edges rise and bottom edges fall toward the right). Left cluster: vanishing point to the right, same horizon, `k = 0.08` (edges rise toward the right). Text and icons stay level and sit at the warped y of their anchor. A translucent offset quad is the drop shadow.
 - Footer, 20px: `RHODES ISLAND // PRTS · PRIMITIVE RHODES ISLAND TERMINAL SERVICE`.
 - Background: root gradient `#0b1016` → `#12202c` at 135°, plus an optional still image on node `art`.
 
@@ -30,7 +30,7 @@ A Herdr layout styled after a tactical-game operator terminal: a HOME screen of 
 - Agent status: blocked = orange diamonds blink on 編隊 / 幹員 / 調度, red clock badge on 調度, the node map's 幹員 icon gets a diamond, the floating card says 需介入. Done = 完成 count and the card says 已完成. Working = 終端 count, one lit cell per working agent on 任務. Idle = counted, nothing lights.
 - Screen switches: a transition card covers the switch, since layout nodes can't animate: `#1a1c1f` at 92% fades in over 120ms, holds, fades out over 250ms (closed by 800ms). Emblem (220px) at the centre, 1px white lines growing in from the left edge with 10px square nodes, a 5x4 dot grid and a 1px vertical line with a 22px yellow (`#e8c21a`) square on the right, and a random tip in white near the bottom. Drawn in `overlays.js`. The node map fades in (220ms) and out (180ms); the boot splash fades in (350ms).
 - `cmd-.` toggles HOME / TERMINAL. `cmd-;` or the house button opens the node map; Esc, a click outside, or picking a node closes it.
-- Tiles and icon-bar items: 終端 → TERMINAL; 編隊 → spaces drawer; 幹員 → agents drawer (grouped); 調度 / 任務 → agents drawer (priority sort); 基建 → Files drawer and Changes panel together; 倉庫 → terminal picker; 首頁 → HOME. The icon for whatever is open is ice blue.
+- Tiles and icon-bar items: 終端 → TERMINAL; 編隊 → spaces drawer; 幹員 → agents drawer (grouped); 調度 / 待處理 / 任務 → agents drawer (priority sort); VOICE and BREAKING NEWS → TERMINAL focused on that agent; 好友 → spaces drawer; 檔案 → Files drawer; 基建 → Files drawer and Changes panel together; 倉庫 → terminal picker; 首頁 → HOME. The icon for whatever is open is ice blue.
 - Back arrow closes the open drawer or panel, else goes HOME.
 - Launch (about 5.3s, once per app run, click skips): a full-window dark screen `#141619` with a 64px footer strip. First a yellow (`#e8c21a`) wireframe geodesic sphere, 440px, turning slowly, around a 130x200 outlined card (服務器 / 泰拉 / #0), caption 正在嘗試與 Rhodes Island 取得神經連接, while two 2px yellow lines grow over 3s, one from the left edge and one from the right edge, both toward the sphere (the left one carries the percent counter). At 3.3s it cross-fades to the emblem (300px) on a thin horizontal rule with a 5x4 dot grid to its right and a random usage tip near the bottom; it fades out from 4.8s.
 - When an agent turns `done` (finished while you weren't looking), a window over the whole app with a 320px banner at its vertical centre (a click anywhere dismisses it): a translucent band (`#111111d9`, 180px) opens from the middle in 280ms; the whole group (300px emblem, 16px gap, then 任務 / 完成 (Hiragino W8, 110px, two lines) with small MISSION / ACCOMPLISHED (34px Avenir Next heavy) beside it, inside four thin 2px corner brackets) is centred horizontally in the window (measured: 793px left of the emblem, 790px right of the brackets at 3360px wide) and vertically on the band, the emblem breaking out of the band; the agent's space and title in 11px mono at the band's bottom-right. It fades at 3.9s; a click focuses that agent. Drawn in `overlays.js`.
@@ -41,7 +41,7 @@ A Herdr layout styled after a tactical-game operator terminal: a HOME screen of 
 ## Built from
 
 - `layouts/prts.json`: root column (theme `prts`, no title bar, traffic lights at 14,12) → `art` column (background image) → two siblings `home` and `term`. Switching screens is `layout.show` / `layout.hide` on them, so terminals and mod copies stay alive. `term` = `nav` block + `work-body` row (`drawer` stack of `d-spaces` / `d-agents` / `d-files`, `console` column with `strip`, `tabs`, `main` tab block and `foot`, `panel` stack of `changes`), floating `lastop`.
-- `mods/prts`: one mod, drawn by `props().role`: `top`, `hero`, `menu`, `voice`, `spacer`, `footer`, `nav`, `navpop`, `lastop`. The node map is `openOverlay({kind: "popup", frame: "none", width: 1, height: 300, at: {x: 0, y: 48}, props: {role: "navpop"}})`. Commands for `keys.json`: `prts.toggle`, `prts.nav`, `prts.home`, `prts.term`, `prts.squads`, `prts.roster`, `prts.missions`, `prts.base`, `prts.boot` (replay the splash), `prts.mission` (preview the banner). Roles `boot` and `mission` are `openOverlay({kind: "window", frame: "none"})`; the `nav` copy opens `boot` from `init` once (flag on `globalThis`), and `top` / `nav` call a status watcher from `render` that keeps the last status per agent address on `globalThis`, so the two screens fire one banner.
+- `mods/prts`: one mod, drawn by `props().role`: `top` (HOME drag strip), `menu` (the whole HOME stage), `footer`, `nav`, `navpop`, `lastop`. The node map is `openOverlay({kind: "popup", frame: "none", width: 1, height: 300, at: {x: 0, y: 48}, props: {role: "navpop"}})`. Commands for `keys.json`: `prts.toggle`, `prts.nav`, `prts.home`, `prts.term`, `prts.squads`, `prts.roster`, `prts.missions`, `prts.base`, `prts.boot` (replay the splash), `prts.mission` (preview the banner). Roles `boot` and `mission` are `openOverlay({kind: "window", frame: "none"})`; the `nav` copy opens `boot` from `init` once (flag on `globalThis`), and `top` / `nav` call a status watcher from `render` that keeps the last status per agent address on `globalThis`, so the two screens fire one banner.
 - `mods/prts-spaces`, `mods/prts-agents`: clones of the shipped `spaces` and `agents` mods, restyled for the drawer as game-style squad / operator lists: dark 26px strip header (`編隊 // SQUAD`, `幹員 // OPERATOR`) with a diamond, small mono group labels with a thin rule, and flat square slabs per row (paper-white active row with heavy Hiragino name and a 3px colored left edge, dark translucent slabs for the rest). Status is a diamond: blocked orange blinking, done green, working blue pulse, idle none. Branch / ahead-behind stay as small mono text.
 - `mods/prts-toast`: the toast renderer, chosen by the layout root's `"toast": "prts-toast"`.
 - `mods/prts-tabs`: a copy of Herdr's shipped `tabs` restyled; roles by `props.role`: none = tab bar, `strip` = title strip, `foot` = bracket strip. Same behavior as `tabs` (select, close, rename, drag, + menu, Files / Changes).
@@ -49,7 +49,7 @@ A Herdr layout styled after a tactical-game operator terminal: a HOME screen of 
 - `herdr` API: `spaces`, `agents`, `panes`, `terminals`, `layout`, `shared` / `setShared` (`agents.sort`), `run`, `openOverlay` / `closeOverlay`, `nextCommand`.
 - Emblem: `mods/prts/emblem.svg`, an original triangle with a diamond mark and a PRTS wordmark. If `backgrounds/prts-emblem.png` exists in the Herdr home (checked with `fs.stat` when the splash or banner opens), that image is used instead, so a person can supply their own emblem locally without it being part of the layout.
 - `mods/prts/geo.svg`: the wireframe sphere, generated (subdivided icosahedron, depth-shaded edges).
-- Art: SVG masks in `mods/prts` (line-art icons, grain, stripes, dots, node circles), all drawn for this layout. No game assets. The HOME tilt plates are pixel-exact `slant-<w>x<h>.svg` files (one per tile size, listed in `tilt.js`).
+- Art: SVG masks in `mods/prts` (line-art icons, grain, stripes, dots, node circles), all drawn for this layout. No game assets. The designer's HOME marks are `stripes-*.svg`, `current-tag.svg`, `tick-line.svg`, `tick-lines.svg` (masks, tinted by `text_color`). HOME tile faces are `paint_path` quads (`globalThis.window.paint_path`; the `window` import from `herdr` shadows it), warped by `warp()` in `mods/prts/main.js`; one tile table of (x, y, w, h) gives both position and shape.
 - `themes/prts.json`: dark panels, One Dark ANSI colors, accent `#4fc3f7`.
 
 ## Watch out
@@ -61,14 +61,14 @@ A Herdr layout styled after a tactical-game operator terminal: a HOME screen of 
 - 幹員 / 任務 set the shared `agents.sort`, which the shipped `agents` mod also reads.
 - `label.js` is duplicated in both list mods because mods cannot import across folders.
 - If you install by symlinking the mod folders, Herdr does not hot-reload them: switch layouts (or restart) after editing.
-- The HOME right column is a fixed 734px; very narrow windows clip the tiles. The tilt plates assume the 734px column (tile sizes 734x240, 364x168, 287x168, 255x168, 687x162, 180x168); resize a tile and its plate needs a matching `slant-<w>x<h>.svg`, else that tile just has no plate.
+- HOME is scaled by `min(width/1512, height/982)` (clamped 0.5 to 1.4), right cluster anchored to the right edge, left cluster to the left edge. Very narrow windows overlap the two clusters. Titles use AaXingGui when `fonts()` lists it, else Hiragino Sans W8; the gradient fill of the designer's titles is approximated with flat `#3c3c3c`. `paint_path` is not clipped by the element and is not part of hit testing: a tile's click and hover area is its padded bounding box.
 
 ## Done when
 
 - `herdr-app check` passes for `mods/prts`, `mods/prts-spaces`, `mods/prts-agents`, `mods/prts-toast`, `mods/prts-tabs`.
 - `herdr-app do prts.toast` shows a 行動完成 card sliding in at the bottom right.
 - `herdr-app do layout.switch '{"name":"prts"}'` shows the TERMINAL screen with a working terminal.
-- `cmd-.` flips to HOME and back; the tiles show real counts of spaces, agents and terminals.
+- `cmd-.` flips to HOME and back; the tiles show real counts of spaces, agents and terminals, tilted as quads (right cluster rising to the right, left cluster rising to the right from the other side).
 - `cmd-;` opens the node map; clicking 編隊 opens the spaces drawer with a blue ring on its node.
 - `herdr-app do prts.boot` and `herdr-app do prts.mission` show the splash and the banner, and typing in the terminal still works while they are up.
 - An agent that reports `blocked` makes the diamonds blink and the floating card appear.

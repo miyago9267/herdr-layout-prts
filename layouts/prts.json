@@ -22,51 +22,11 @@
           "id": "home",
           "type": "column",
           "hidden": true,
-          "gap": 10,
-          "padding": [10, 22],
           "children": [
-            { "id": "header", "type": "block", "size": { "px": 64 }, "window_drag": true,
+            { "id": "header", "type": "block", "size": { "px": 40 }, "window_drag": true,
               "content": { "mod": "prts", "props": { "role": "top" } } },
-            {
-              "id": "stage",
-              "type": "row",
-              "gap": 20,
-              "children": [
-                {
-                  "id": "left",
-                  "type": "column",
-                  "gap": 18,
-                  "children": [
-                    { "id": "hero", "type": "block", "size": { "weight": 1 },
-                      "content": { "mod": "prts", "props": { "role": "hero" } } },
-                    {
-                      "id": "voice-row",
-                      "type": "row",
-                      "size": { "px": 108 },
-                      "resizable": false,
-                      "children": [
-                        { "id": "voice", "type": "block", "size": { "px": 520 },
-                          "content": { "mod": "prts", "props": { "role": "voice" } } },
-                        { "id": "voice-gap", "type": "block", "size": { "weight": 1 },
-                          "content": { "mod": "prts", "props": { "role": "spacer" } } }
-                      ]
-                    }
-                  ]
-                },
-                {
-                  "id": "right",
-                  "type": "column",
-                  "size": { "px": 734 },
-                  "resizable": false,
-                  "children": [
-                    { "id": "right-top", "type": "block", "size": { "weight": 1 },
-                      "content": { "mod": "prts", "props": { "role": "spacer" } } },
-                    { "id": "menu", "type": "block", "size": { "px": 800 },
-                      "content": { "mod": "prts", "props": { "role": "menu" } } }
-                  ]
-                }
-              ]
-            },
+            { "id": "stage", "type": "block", "size": { "weight": 1 },
+              "content": { "mod": "prts", "props": { "role": "menu" } } },
             { "id": "status", "type": "block", "size": { "px": 20 },
               "content": { "mod": "prts", "props": { "role": "footer" } } }
           ]

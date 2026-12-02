@@ -8,16 +8,18 @@ Launch screen = TERMINAL (file default). `shared.json`/`.state` may remember a l
 Keys (`keys.json`, section `layout:prts`, so other layouts are untouched): `cmd-.` = `prts.toggle`.
 Other mod commands usable as `prts.<name>` or `herdr-app do prts.<name>`: `home`, `term`, `squads`, `roster`, `missions`, `base`.
 
-HOME tile -> TERMINAL screen with: 終端 = just the terminal, 編隊 = spaces drawer, 幹員 = agents drawer (grouped), 調度 / 任務 = agents drawer (priority sort),
+HOME tile -> TERMINAL screen with: 終端 = just the terminal, 編隊 = spaces drawer, 幹員 = agents drawer (grouped), 調度 / 待處理 / 任務 = agents drawer (priority sort), VOICE / BREAKING NEWS = TERMINAL focused on that agent, 好友 = spaces drawer, 檔案 = Files drawer,
 基建 = Files drawer + Changes panel, 倉庫 = terminal picker. The drawer (`drawer` node, 340px, left of the terminal; spaces / agents / Files) and the right panel (`panel`, Changes, the one the tab bar drives)
 are hidden by default. Nav nodes toggle the same things; the blue node = what is open. Back arrow closes the open drawer/panel, else goes HOME.
 Note: 幹員 / 任務 set the shared `agents.sort` (grouped / priority), which the shipped `agents` mod reads too.
 Floating `lastop` ("前往上一次作戰") appears bottom-right only while another agent is blocked or done; click focuses it.
 HOME VOICE card = the most urgent agent (blocked > done > working > idle, newest first): space name + terminal title; dim when no agent exists.
+HOME BREAKING NEWS card = the newest agent (by `seq`) that is done or blocked: space name and title; a dim line when there is none.
+HOME geometry: one stage block; each tile is a `paint_path` quad warped by `warp()` (one-point perspective, `PERSP` at the top of `main.js`: right cluster `k` 0.14, left cluster `k` 0.08, horizon y=470 of the 1512x982 design frame). Text stays level.
 
 Switch: `herdr-app do layout.switch '{"name":"prts"}'` (ctrl-shift-l cycles). Back: `... '{"name":"main"}'`.
 
-Parts: `mods/prts` (roles top, hero, menu, voice, spacer, footer, nav, lastop; flat square slabs, SVG line art/grain/stripes/badge shapes in the same folder, Hiragino Sans W8 for titles), `mods/prts-spaces` (編隊 list) and
+Parts: `mods/prts` (roles top, menu, footer, nav, lastop; paint_path tile faces, SVG masks in the same folder, AaXingGui or Hiragino Sans W8 for titles), `mods/prts-spaces` (編隊 list) and
 `mods/prts-agents` (幹員 / 任務 list), both opened as dialogs from the tiles. Their `label.js` is
 duplicated because mods cannot import across folders. Texture and motion are native
 `.loop` only (halftone dots, particles, status-dot breathing); the only timer is the clock, once a minute.
@@ -53,12 +55,9 @@ new name and change that one line (a new path loads at once).
 ## What the numbers are
 
 The API exposes no context usage or token counts, so nothing is mapped to them.
-- 理智 `n/max`: agents that are not blocked / all agents (drops when an agent needs you).
-- 龍門幣: sum of the `turn` counters of every live agent terminal (`terminals()`).
-- 終端 (was 作戰): `<active tab>`, dot = that tab's agent status (breathes faster when working or blocked);
-  click focuses the tab's terminal.
-- 調度 (tan slab) = agents blocked (等待) and done (完成); red clock badge shows when something is blocked.
-- 倉庫 (dark slab) = number of core terminals. Orange diamonds blink on 編隊/幹員/調度 when an agent is blocked or done. 基建 tan badge = tabs in the active space. 任務 grid lights one cell per working agent.
+- 終端 big number = working agents; 運行/n = all agents; 當前 = the active tab (dot/label = that tab's agent status); click enters the terminal.
+- 調度 / 待處理 = agents blocked (等待) and done (完成); red 需介入 badge shows when something is blocked.
+- 倉庫 = number of core terminals. Orange diamonds blink on 編隊/幹員/待處理 when an agent is blocked or done. 基建 badge = tabs in the active space. 任務 grid lights one cell per working agent.
 - 編隊 = number of spaces, click opens the list. 幹員 = number of agents, click opens the list.
 - 基建 = git branch of the active tab's terminal (`-` when it is not in a repo), click opens Files.
 - 任務 = agents currently working, click opens the agent list.

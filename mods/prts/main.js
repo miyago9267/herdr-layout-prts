@@ -1,24 +1,21 @@
 // PRTS, two screens in one layout (layouts/prts.json): HOME (tiles over the wallpaper) and TERMINAL (slim top bar + big terminal, node map in a popup).
 // One mod, roles picked by props.role:
-//   top     HOME resource strip (plain numbers, date line, three icon buttons)
-//   hero    HOME transparent stage over the background art, with a few drifting particles
-//   menu    HOME flat-slab tile cluster (終端 / 編隊 / 幹員 / 調度 / 任務 / 基建 / 倉庫); every tile jumps into the TERMINAL screen
-//   voice   HOME left-bottom card: the most urgent / latest agent report
+//   top     HOME 40px transparent window-drag strip (also hosts the key-command listener)
+//   menu    HOME stage: drifting particles, the date line, and every tile as a warped quad (終端 / 編隊 / 幹員 / 調度 / 待處理 / 任務 / 基建 / 倉庫,
+//           plus the left cards VOICE / BREAKING NEWS / 好友 / 檔案); one-point perspective via warp(), paint_path faces, level text
 //   footer  HOME dim caption line
-//   spacer  empty, lets the art show
 //   nav     TERMINAL 48px top bar: back / house buttons, search / settings; house (or cmd-;) opens navpop
 //   navpop  overlay popup under the bar: node map (首頁 編隊 幹員 終端 基建 任務) + 前往上一次作戰 slab at the bottom right
 //   lastop  TERMINAL floating card "前往上一次作戰": only while another agent is blocked or done
 // A screen switch shows one layout node and hides the other (nodes `home` / `term`), so terminals and mod copies stay alive.
-// Hard corners, flat fills, no blur shadows: depth is a darker backing slab that a hovered tile slides off.
-// Line art, grain, stripes and badge shapes are SVG masks in this folder; fonts are installed ones only.
+// Hard corners, flat fills; depth is an offset translucent quad under each tile, and a hovered tile slides 4px left.
+// Line art, stripes and badge shapes are SVG masks in this folder; the HOME title face is AaXingGui when installed, else Hiragino Sans W8.
 
-import { View, div, svg, image } from "gpui-kit";
+import { View, div, svg, image, PathBuilder } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import * as fs from "fs/promises";
 import { missionView, curtainView } from "./overlays.js";
-import { tiltBack } from "./tilt.js";
-import { appHome, spaces, agents, panes, terminals, theme, run, window, layout, shared, setShared, nextCommand, props, openOverlay, closeOverlay, notify } from "herdr";
+import { appHome, spaces, agents, panes, terminals, theme, fonts, run, layout, shared, setShared, nextCommand, props, openOverlay, closeOverlay, notify } from "herdr";
 
 const MONO = "Geist Mono";
 const HEAVY = "Avenir Next"; // macOS system face; heavy Latin for MISSION ACCOMPLISHED
@@ -26,24 +23,24 @@ const NUM = "Geist";
 const ZH = "Hiragino Sans W8"; // heavy installed CJK face with full Traditional coverage (macOS system font)
 const WHITE = "#f4f7fa";
 const INK = "#14171b";
-const GRAY = "#868d96";
 const PAPER = "#ecebe7f0";
 const PAPER_HOVER = "#f6f5f1f6";
-const PAPER_EDGE = "#6c7076e6";
 const LINE_ART = "#b2b7be";
 const TAN = "#b88a50f2";
 const TAN_HOVER = "#c79a5df5";
-const TAN_EDGE = "#5e3f1ce6";
-const TAN_DARK = "#9c7240";
-const CHAR = "#1a1d21f2";
-const CHAR_EDGE = "#050607";
 const GREEN = "#86b22d";
 const RED = "#e2292e";
 const ORANGE = "#f0801f";
 const GOLD = "#d4b06a";
 const ACCENT = "#4fc3f7";
-const K = 1.5; // HOME tiles are designed at 486px wide; the right column is 734px
-const S = (n) => Math.round(n * K);
+const FRAME_W = 1512, FRAME_H = 982; // the designer's HOME frame; every HOME number is in these px
+const HDR = 40, FOOT = 20; // header (window drag) and footer rows around the stage
+// One-point perspective: y shrinks or grows around the horizon yh with distance from x0 (factor 1 there, 1 + k at span away).
+// R: vanishing point to the left (right cluster grows toward the right edge). L: vanishing point to the right.
+const PERSP = { R: { yh: 470, x0: 844, span: 668, k: 0.14 }, L: { yh: 470, x0: 493, span: 458, k: 0.08 } };
+const warp = (g, x, y) => { const p = PERSP[g]; return p.yh + (y - p.yh) * (1 + p.k * Math.abs(x - p.x0) / p.span); };
+let headCache;
+const headFont = () => (headCache ??= fonts().includes("AaXingGui") ? "AaXingGui" : ZH);
 const pad = (n) => String(n).padStart(2, "0");
 
 const PARTICLES = [
@@ -209,21 +206,6 @@ function title(text, size, color, step = 0.9) {
     div().flex_none().w(Math.round(size * step)).h(Math.round(size * 1.12)).font_family(ZH).text_size(size).text_color(color).child(c)));
 }
 
-function micro(text, color = GRAY, size = 9) {
-  return div().font_family(MONO).text_size(size).text_color(color).child(text.toUpperCase());
-}
-
-// Badge: flat rectangle with an arrow-cut right edge.
-function tag(color, ...kids) {
-  return h_flex().flex_none().items_center()
-    .child(h_flex().h(S(22)).px(8).gap(5).items_center().bg(color).text_color("#ffffff").children(kids))
-    .child(svg("mods/prts/badge-tip.svg").w(8).h(S(22)).text_color(color));
-}
-
-function clockGlyph() {
-  return svg("mods/prts/clock.svg").size(14).text_color("#ffffff");
-}
-
 function diamond(show, right, top) {
   if (!show) return null;
   return div().absolute().right(right).top(top).size(18)
@@ -283,49 +265,17 @@ export default class Prts extends View {
     }
   }
 
-  iconButton(id, icon, tip, action) {
-    return div().id(id).size(26).flex_none().flex().items_center().justify_center().text_color(WHITE)
-      .hover((s) => s.text_color(ORANGE))
-      .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click(action).tooltip(tip)
-      .child(svg(`mods/workspace-chrome/${icon}.svg`).size(20));
-  }
-
-  resource(icon, tint, value) {
-    return h_flex().items_center().gap(7)
-      .child(svg(`mods/prts/${icon}.svg`).size(24).text_color(tint))
-      .child(div().font_family(NUM).font_extrabold().text_size(24).text_color(WHITE).child(value));
-  }
-
   // ---- HOME ----------------------------------------------------------------------------------------------------------
+  // One stage block. Every tile is a plate(): a 1512x982-frame rectangle (x, y, w, h) that is warped into a quad by warp(),
+  // so the same numbers place the tile and shape its face. Text and icons stay level and sit at the warped y of their anchor.
 
   top() {
-    const d = this.now;
-    const list = agents();
-    const calm = list.filter((a) => a.status !== "blocked").length;
-    const coins = terminals().filter((x) => x.status).reduce((n, x) => n + (Number(x.turn) || 0), 0);
-    const mac = window()?.platform === "macos" && !window()?.fullscreen;
-    const stamp = `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
-    return h_flex().size_full().items_center().gap(8).px(4).pl(mac ? 76 : 4)
-      .child(this.iconButton("palette", "search", "Command palette", () => run("app.palette")))
-      .child(this.iconButton("help", "file-text", "Help", () => run("app.help")))
-      .child(this.iconButton("settings", "settings", "Settings", () => run("app.settings")))
-      .child(div().flex_1())
-      .child(v_flex().flex_none().gap(0).px(12).pt(3).pb(2).bg("#0b0f1560")
-        .child(h_flex().items_center().justify_end().gap(6)
-          .child(svg("mods/prts/ico-battery.svg").w(16).h(9).text_color("#ffffffaa"))
-          .child(div().font_family(MONO).text_size(12).text_color("#dfe5ec").child(stamp)))
-        .child(h_flex().items_center().gap(26)
-          .child(this.resource("ico-sanity", "#ff6b6e", `${calm}/${list.length}`))
-          .child(this.resource("ico-coin", GOLD, coins.toLocaleString("en-US"))))
-        .child(div().h(1).w_full().mt(2).bg("#ffffffcc")));
+    return div().size_full();
   }
 
-  hero(t) {
+  particles(t) {
     const { width, height } = this.size;
-    return div().id("hero").relative().size_full().overflow_hidden()
-      .on_size_change((size, cx) => {
-        if (Math.abs(size.width - this.size.width) > 2 || Math.abs(size.height - this.size.height) > 2) { this.size = size; cx.notify(); }
-      })
+    return div().absolute().left(0).top(0).size_full().overflow_hidden()
       .children(PARTICLES.map(([x, y, drift, rise, glow], i) =>
         div().absolute().left(Math.round(x * width)).top(Math.round(y * height)).size(6)
           .loop("top", { from: Math.round(y * height), to: Math.round(y * height) - rise, period: drift, easing: "linear" })
@@ -333,148 +283,55 @@ export default class Prts extends View {
             .loop("opacity", { from: 0.08, to: 0.7, period: glow }))));
   }
 
-  // VOICE: what the most urgent agent last said, in plain words. Dim when there is no agent.
-  voice() {
-    const a = topAgent(agents());
-    const LINE = { blocked: "需要你回應", done: "已完成，等你查看", working: "正在運行", idle: "待命中" };
-    const COLOR = { blocked: RED, done: GREEN, working: "#1d8fd0", idle: "#6f7b88" };
-    const mood = a ? a.status : null;
-    const body = h_flex().relative().size_full().items_center().px(22)
-      .child(v_flex().flex_1().min_w(0).gap(6)
-        .child(div().font_family(ZH).text_size(19).text_color(a ? WHITE : "#ffffff66").truncate()
-          .child(a ? `${a.space_name || "-"}　${LINE[mood] ?? ""}` : "— 目前沒有任何幹員回報 —"))
-        .child(div().font_family(MONO).text_size(11).text_color("#ffffff88").truncate().child(a ? clean(a.title) || a.program?.name || a.address : "")));
-    return div().id("voice").relative().size_full().bg(a ? "#14171bdc" : "#14171b88").cursor_pointer()
-      .hover((s) => s.bg("#1d2126ea"))
-      .on_click(() => { go("term"); if (a) run("pane.focus", { pane: a.pane }); })
-      .child(div().absolute().left(0).top(0).bottom(0).w(4).bg(a ? COLOR[mood] : "#3a4048"))
-      .child(h_flex().absolute().left(4).top(0).h(20).px(8).gap(5).items_center().bg(a ? GOLD : "#6f7b88")
-        .child(svg("mods/prts/diamond.svg").size(9).text_color(INK))
-        .child(div().font_family(MONO).font_bold().text_size(11).text_color(INK).child("VOICE")))
-      .child(div().absolute().left(0).top(14).right(0).bottom(0).child(body));
+  plate(g, x, y, w, h) {
+    const { W, f } = this.view;
+    const ys = [warp(g, x, y), warp(g, x + w, y), warp(g, x, y + h), warp(g, x + w, y + h)];
+    const ox = x - 12, oy = Math.min(ys[0], ys[1]) - 14, bw = w + 24, bh = Math.max(ys[2], ys[3]) + 14 - oy;
+    const rel = (px, py) => [(px - ox) * f, (warp(g, px, py) - oy) * f];
+    const u = (n) => Math.round(n * f);
+    const P = {
+      u, f,
+      frame: (el) => el.absolute().left((g === "R" ? W - (FRAME_W - ox) * f : ox * f)).top(oy * f - HDR).w(bw * f).h(bh * f),
+      // filled quad of a sub-rectangle (tile-local design units)
+      poly: (lx, ly, pw, ph, color) => {
+        const b = PathBuilder.fill();
+        [[lx, ly], [lx + pw, ly], [lx + pw, ly + ph], [lx, ly + ph]].forEach(([a, c], i) => {
+          const [px, py] = rel(x + a, y + c);
+          if (i) b.line_to(px, py); else b.move_to(px, py);
+        });
+        return globalThis.window.paint_path(b.close().build(), color).absolute().left(0).top(0).size_full();
+      },
+      // level box whose top follows the warped edge at its horizontal centre
+      box: (lx, ly, bw2, bh2) => h_flex().absolute().left((x + lx - ox) * f).top(rel(x + lx + bw2 / 2, y + ly)[1]).w(bw2 * f).h(bh2 * f).items_center(),
+    };
+    P.text = (lx, ly, bw2, bh2, str, { size, color, font = ZH, end = false, weight } = {}) => {
+      let d = div().font_family(font).text_size(u(size)).text_color(color).truncate().child(str);
+      if (weight) d = d[weight]();
+      const b = P.box(lx, ly, bw2, bh2);
+      return (end ? b.justify_end() : b).child(d);
+    };
+    P.shadow = (lx, ly, bw2, bh2, str, o, off) => [P.text(lx + off / 1, ly + off, bw2, bh2, str, { ...o, color: "#00000080" }), P.text(lx, ly, bw2, bh2, str, o)];
+    return P;
   }
 
-  // A slab = darker backing + flat face. Hover slides the face 4px left and exposes more of the backing.
-  slab(id, { bg, bgHover, edge, action, body, marks = [], dim = [364, S(112)] }) {
-    return div().relative().flex_none()
-      .children([tiltBack(dim)].filter(Boolean))
-      .child(div().absolute().left(0).top(0).right(0).bottom(0).bg(edge))
-      .child(div().id(id).absolute().left(0).top(0).right(4).bottom(4).overflow_hidden().bg(bg).cursor_pointer()
-        .hover((s) => s.bg(bgHover).left(-4).right(8)).on_click(action)
-        .child(svg("mods/prts/grain.svg").absolute().left(0).top(0).w(720).h(220).text_color(bg === TAN ? "#00000020" : "#00000018"))
-        .children(body))
-      .children(marks.filter(Boolean));
-  }
-
-  paper(id, o) {
-    return this.slab(id, { bg: PAPER, bgHover: PAPER_HOVER, edge: PAPER_EDGE, ...o });
-  }
-
-  // Standard off-white tile: title, line art, a real number and a short flavor line.
-  plain(id, { zh, en, value, art, action, marks, mono = false, w, mt, tw = 364 }) {
-    const el = this.paper(id, {
-      action, marks, dim: [w ?? tw, S(112)],
-      body: [
-        svg("mods/prts/lines.svg").absolute().left(S(96)).top(S(16)).w(S(120)).h(S(26)).text_color("#00000014"),
-        art,
-        div().absolute().left(S(14)).top(S(8)).child(title(zh, S(38), INK)),
-        h_flex().absolute().left(S(16)).bottom(S(9)).items_baseline().gap(8)
-          .child(div().font_family(mono ? MONO : NUM).font_extrabold().text_size(mono ? S(14) : S(22)).text_color(INK).max_w(mono ? S(90) : S(60)).truncate().child(value))
-          .child(micro(en)),
-      ],
-    });
-    return w ? el.w(w).h(S(112)).mt(mt ?? 0) : el.flex_1().h(S(112)).mt(mt ?? 0);
-  }
-
-  battle(tab, space, working, total, st, color) {
-    const label = tab?.name ?? "-";
-    return this.paper("t-start", {
-      dim: [734, S(160)],
-      action: enter(startHere),
-      body: [
-        svg("mods/prts/lines.svg").absolute().left(S(250)).top(S(36)).w(S(150)).h(S(31)).text_color("#0000000f"),
-        div().absolute().left(S(14)).top(S(14)).w(S(164)).h(S(100)).bg(INK)
-          .child(svg("mods/prts/icon-maze.svg").absolute().left(S(8)).top(S(4)).size(S(92)).text_color("#c9a45aaa"))
-          .child(div().absolute().right(S(10)).top(S(6)).font_family(NUM).font_black().text_size(S(78)).text_color("#ffffff").child(String(working))),
-        h_flex().absolute().left(S(14)).top(S(118)).w(S(164)).h(S(26)).bg("#0e1013").px(10).items_center().justify_end().gap(4)
-          .child(div().font_family(ZH).text_size(S(13)).text_color("#ffffff").child("運行"))
-          .child(div().font_family(NUM).font_semibold().text_size(S(13)).text_color("#ffffff").child(`/${total}`)),
-        div().absolute().left(S(198)).top(S(12)).child(title("終端", S(66), INK, 0.9)),
-        h_flex().absolute().left(S(198)).top(S(98)).items_center().gap(10)
-          .child(tag(GREEN, div().font_family(ZH).text_size(S(13)).text_color("#ffffff").child("當前"))
-            .loop("opacity", { from: 0.78, to: 1, period: 1800 }))
-          .child(div().font_family(ZH).text_size(S(15)).text_color(INK).max_w(S(180)).truncate().child(label)),
-        div().absolute().left(S(198)).top(S(130)).w(S(240)).font_family(MONO).text_size(10).text_color(GRAY).truncate()
-          .child(`${space?.name ?? ""} · ${(space?.machine ?? "local").toUpperCase()}`),
-        h_flex().absolute().right(16).top(14).gap(6).items_center()
-          .child(div().font_family(MONO).text_size(12).font_semibold().text_color(color).child(st.label))
-          .child(svg("mods/prts/diamond.svg").size(12).text_color(color).loop("opacity", { from: 0.3, to: 1, period: st.period })),
-      ],
-    }).h(S(160));
-  }
-
-  dispatch(blocked, done) {
-    const cell = (zh, n, hot) => v_flex().id(`d-${zh}`).flex_1().h_full().items_center().justify_center().gap(0)
-      .child(div().font_family(ZH).text_size(S(14)).text_color("#ffffffdd").child(zh))
-      .child(div().font_family(NUM).font_black().text_size(S(26)).text_color(hot && n > 0 ? "#ffffff" : "#ffffffb0").child(String(n)));
-    const badge = blocked > 0
-      ? h_flex().absolute().right(14).top(-10).items_center().h(S(22)).bg(RED).px(7).gap(5).child(clockGlyph())
-        .child(div().font_family(ZH).text_size(S(12)).text_color("#ffffff").child(`需介入 ${blocked}`)).loop("opacity", { from: 0.8, to: 1, period: 900 })
-      : h_flex().absolute().right(14).top(-10).items_center().h(S(22)).bg("#3a2a18").px(8)
-        .child(div().font_family(ZH).text_size(S(12)).text_color("#e8d3ae").child("全員正常"));
-    return this.slab("t-dispatch", {
-      bg: TAN, bgHover: TAN_HOVER, edge: TAN_EDGE, action: enter(MISSIONS), dim: [S(458), S(108)],
-      marks: [badge, diamond(blocked > 0, S(156), -8)],
-      body: [
-        div().absolute().left(0).top(0).bottom(0).w(3).bg(RED),
-        div().absolute().left(S(16)).top(S(24)).child(title("調度", S(36), "#ffffff", 0.9)),
-        div().absolute().left(S(16)).bottom(10).child(micro("Who needs whom", "#f6e8d0", 10)),
-        div().absolute().left(S(132)).top(0).right(0).bottom(0).bg(TAN_DARK)
-          .child(svg("mods/prts/stripes.svg").absolute().left(0).top(S(30)).w(S(330)).h(S(80)).text_color("#00000010"))
-          .child(h_flex().absolute().left(0).top(0).right(0).h(S(28)).bg("#14110d").px(12).items_center().gap(8)
-            .child(svg("mods/prts/icon-cell.svg").size(S(13)).text_color("#ffffffcc"))
-            .child(div().font_family(ZH).text_size(S(14)).text_color("#ffffff").child("待處理")))
-          .child(h_flex().absolute().left(0).top(S(28)).right(0).bottom(0)
-            .child(cell("等待", blocked, true))
-            .child(div().w(1).h_full().bg("#00000030"))
-            .child(cell("完成", done, false))),
-      ],
-    }).w(S(458)).h(S(108)).ml(S(22));
-  }
-
-  missions(working, action) {
-    const cells = Array.from({ length: 9 }, (_, i) => svg("mods/prts/icon-cell.svg").size(S(18)).text_color(i < working ? "#1d8fd0" : LINE_ART));
-    const grid = h_flex().absolute().right(12).top(S(14)).w(S(60)).flex_wrap().gap(3).children(cells);
-    return this.plain("t-missions", { zh: "任務", en: "Working now", value: String(working), art: grid, action, w: S(170) });
-  }
-
-  base(branch, tabs, action) {
-    const marks = [
-      h_flex().absolute().right(16).top(-10).items_center().h(S(22)).bg(TAN).px(7).gap(5)
-        .child(svg("mods/prts/icon-cell.svg").size(S(12)).text_color("#ffffff"))
-        .child(div().font_family(NUM).font_extrabold().text_size(S(14)).text_color("#ffffff").child(String(tabs))),
-    ];
-    return this.plain("t-base", {
-      zh: "基建", en: "Branch in play", value: branch, mono: true, action, marks, mt: 6, tw: 287,
-      art: svg("mods/prts/icon-base.svg").absolute().right(8).top(S(10)).w(S(84)).h(S(87)).text_color(LINE_ART),
-    });
-  }
-
-  depot(count) {
-    return this.slab("t-depot", {
-      bg: CHAR, bgHover: "#252a30f5", edge: CHAR_EDGE, action: enter(DEPOT), dim: [S(120), S(112)],
-      body: [
-        svg("mods/prts/stripes.svg").absolute().left(0).top(0).w(S(520)).h(S(140)).text_color("#ffffff0c"),
-        svg("mods/prts/icon-box.svg").absolute().right(6).bottom(8).size(S(62)).text_color("#d4b06a66"),
-        div().absolute().left(S(14)).top(S(8)).child(title("倉庫", S(28), WHITE, 0.92)),
-        v_flex().absolute().left(S(14)).bottom(10).gap(1)
-          .child(div().font_family(NUM).font_black().text_size(S(24)).text_color(GOLD).child(String(count)))
-          .child(micro("terminals", "#8d939b")),
-      ],
-    }).w(S(120)).h(S(112)).mt(12);
+  // One hoverable, clickable tile: soft-shadow quad, face quad (slides 4px left on hover), then the kids.
+  tile(id, g, x, y, w, h, o, build) {
+    const P = this.plate(g, x, y, w, h);
+    const hv = Boolean(o.action) && this.hov === id;
+    const face = P.poly(0, 0, w, h, hv ? o.hover : o.face);
+    const inner = div().absolute().left(hv ? -P.u(4) : 0).top(0).size_full().child(face).children((build ? build(P) : []).flat().filter(Boolean));
+    let el = P.frame(div().id(id)).child(P.poly(0, 6, w, h, "#00000040")).child(inner);
+    if (o.action) {
+      el = el.cursor_pointer().on_click(o.action).on_hover((on, cx) => {
+        if (on) this.hov = id; else if (this.hov === id) this.hov = null;
+        cx.notify();
+      });
+    }
+    return el;
   }
 
   menu() {
+    const t = theme();
     const { space, tab } = activeTab();
     const list = agents();
     const sp = spaces();
@@ -485,24 +342,153 @@ export default class Prts extends View {
     const st = STATUS[tab?.status ?? "idle"];
     const color = { working: "#0a7fc0", blocked: "#c0700a", done: "#2e8b46" }[tab?.status] ?? "#7b8490";
     const branch = panes().find((p) => p.tab === tab?.id && p.branch)?.branch ?? space?.branch ?? "-";
-    return v_flex().size_full().gap(10)
-      .child(this.battle(tab, space, working, list.length, st, color))
-      .child(h_flex().flex_none().gap(6).items_start()
-        .child(this.plain("t-squads", {
-          zh: "編隊", en: "Line up the squads", value: String(sp.length), action: enter(SQUADS),
-          marks: [diamond(attention, 8, -8)],
-          art: svg("mods/prts/icon-squads.svg").absolute().right(8).top(S(10)).w(S(96)).h(S(80)).text_color(LINE_ART),
-        }))
-        .child(this.plain("t-ops", {
-          zh: "幹員", en: "Roster and reports", value: String(list.length), action: enter(ROSTER), mt: 11,
-          marks: [diamond(blocked + done > 0, 8, -8)],
-          art: svg("mods/prts/icon-ops.svg").absolute().right(10).top(S(8)).size(S(88)).text_color(LINE_ART),
-        })))
-      .child(this.dispatch(blocked, done))
-      .child(h_flex().flex_none().gap(6).mt(6).items_start()
-        .child(this.missions(working, enter(MISSIONS)))
-        .child(this.base(branch, space?.tabs?.length ?? 0, enter(BASE)))
-        .child(this.depot(terminals().length)));
+    const { width: W, height: H } = this.size;
+    const f = Math.max(0.5, Math.min(1.4, W / FRAME_W, (H + HDR + FOOT) / FRAME_H));
+    this.view = { W, f };
+    const head = headFont();
+    const kode = fonts().includes("Kode Mono") ? "Kode Mono" : MONO;
+    const d = this.now;
+    const stamp = `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    const tile = (id, g, x, y, w, h, o, build) => this.tile(id, g, x, y, w, h, o, build);
+    const paper = { face: "#fbfbfb", hover: "#ffffff" };
+    const tan = { face: TAN, hover: TAN_HOVER };
+
+    // svg mask pinned at a tile-local anchor (left follows x, top follows the warped edge there)
+    const icon = (P, file, lx, ly, w, h, tint) => {
+      const b = P.box(lx, ly, w, h);
+      return b.child(svg(`mods/prts/${file}.svg`).w(P.u(w)).h(P.u(h)).text_color(tint));
+    };
+
+    // right cluster ------------------------------------------------------------------------------------------------
+    const dateLine = (() => {
+      const P = this.plate("R", 915, 150, 597, 20);
+      return P.frame(div())
+        .child(P.poly(0, 15, 178, 3, "#eff3f3"))
+        .child(P.poly(353, 15, 244, 3, "#eff3f3"))
+        .children(P.shadow(188, 5, 170, 22, stamp, { size: 16, color: "#eff3f3", font: kode, weight: "font_bold" }, 2));
+    })();
+
+    const terminal = tile("t-start", "R", 915, 189, 597, 200, { ...paper, action: enter(startHere) }, (P) => [
+      P.poly(20, 25, 200, 108, "#3c3c3c"),
+      P.poly(20, 139, 200, 36, "#1c1c1c"),
+      P.shadow(20, 25, 190, 108, String(working), { size: 84, color: "#ffffff", font: head, end: true }, 8),
+      P.text(20, 139, 190, 36, `運行/${list.length}`, { size: 20, color: "#fbfbfb", end: true }),
+      P.text(241, 29, 215, 80, "終端", { size: 78, color: "#3c3c3c", font: head }),
+      icon(P, "current-tag", 243, 112, 81, 32, "#b5c046"),
+      P.text(243, 112, 60, 32, "當前", { size: 20, color: "#ffffff" }),
+      P.text(243, 150, 210, 28, tab?.name ?? "-", { size: 20, color: "#3c3c3c" }),
+      P.text(459, 29, 130, 14, space?.name ?? "", { size: 12, color: "#707070", font: MONO }),
+      P.text(459, 41, 130, 14, (space?.machine ?? "local").toUpperCase(), { size: 12, color: "#707070", font: MONO }),
+      icon(P, "tick-line", 459 + Math.min((space?.name ?? "").length, 10) * 7.3 + 8, 32, 29, 1, "#707070"),
+      icon(P, "tick-lines", 461, 69, 11.5, 11, "#707070"),
+      P.box(440, 4, 150, 18).justify_end().gap(P.u(5))
+        .child(div().font_family(MONO).text_size(P.u(12)).font_semibold().text_color(color).child(st.label))
+        .child(svg("mods/prts/diamond.svg").size(P.u(12)).text_color(color).loop("opacity", { from: 0.3, to: 1, period: st.period })),
+    ]);
+
+    const countLine = (P, value, caption, ly) => [
+      P.text(15, ly, 90, 40, value, { size: 34, color: "#3c3c3c", font: NUM, weight: "font_extrabold" }),
+      P.text(15 + 56, ly + 10, 190, 20, caption, { size: 11, color: "#707070", font: MONO }),
+    ];
+    const squads = tile("t-squads", "R", 844, 409, 269, 135, { ...paper, action: enter(SQUADS) }, (P) => [
+      icon(P, "stripes-squads", 11, 12, 248, 56.5, "#3c3c3c"),
+      P.text(15, 0, 240, 64, "編隊", { size: 60, color: "#3c3c3c", font: head }),
+      countLine(P, String(sp.length), "LINE UP THE SQUADS", 92),
+      attention ? this.pip(P, 238, -6, ORANGE) : null,
+    ]);
+    const ops = tile("t-ops", "R", 1140, 409, 269, 135, { ...paper, action: enter(ROSTER) }, (P) => [
+      icon(P, "stripes-squads", 11, 12, 248, 56.5, "#3c3c3c"),
+      P.text(15, 0, 240, 64, "幹員", { size: 60, color: "#3c3c3c", font: head }),
+      P.text(15, 64, 150, 24, "角色管理", { size: 20, color: "#b69766" }),
+      countLine(P, String(list.length), "ROSTER AND REPORTS", 92),
+      blocked + done > 0 ? this.pip(P, 238, -6, ORANGE) : null,
+    ]);
+    const dark = tile("t-dark", "R", 1422, 409, 90, 135, { face: "#232425cc", hover: "#232425cc" });
+
+    const dispatch = tile("t-dispatch", "R", 949, 564, 240, 135, { ...tan, action: enter(MISSIONS) }, (P) => [
+      P.text(9, 78, 225, 56, "調度", { size: 48, color: "#eff3f3", font: head }),
+    ]);
+    const cell = (P, lx, label, n) => P.box(lx, 84, 110, 40).gap(P.u(8))
+      .child(div().font_family(ZH).text_size(P.u(20)).text_color("#eff3f3").child(label))
+      .child(div().font_family(NUM).font_extrabold().text_size(P.u(30)).text_color("#ffffff").child(String(n)));
+    const pending = tile("t-pending", "R", 1189, 564, 303, 135, { ...tan, action: enter(MISSIONS) }, (P) => [
+      P.poly(0, 5, 298, 29, "#2a2318"),
+      P.text(36, 8, 200, 24, "待處理", { size: 20, color: "#eff3f3", weight: "font_bold" }),
+      cell(P, 36, "等待", blocked),
+      cell(P, 188, "完成", done),
+      blocked > 0
+        ? [P.box(218, -14, 80, 22).justify_center().gap(P.u(4)).bg(RED).child(svg("mods/prts/clock.svg").size(P.u(12)).text_color("#ffffff"))
+          .child(div().font_family(ZH).text_size(P.u(12)).text_color("#ffffff").child(`需介入 ${blocked}`)).loop("opacity", { from: 0.8, to: 1, period: 900 }),
+          this.pip(P, 190, -22, ORANGE)]
+        : P.box(218, -14, 80, 22).justify_center().bg("#3a2a18")
+          .child(div().font_family(ZH).text_size(P.u(12)).text_color("#e8d3ae").child("全員正常")),
+    ]);
+
+    const cells = (P) => Array.from({ length: 9 }, (_, i) => svg("mods/prts/icon-cell.svg").size(P.u(15)).text_color(i < working ? "#1d8fd0" : LINE_ART));
+    const missions = tile("t-missions", "R", 881, 719, 240, 120, { ...paper, action: enter(MISSIONS) }, (P) => [
+      icon(P, "stripes-missions", 11, 12, 220, 40, "#3c3c3c"),
+      P.text(11, 5, 220, 56, "任務", { size: 48, color: "#3c3c3c", font: head }),
+      P.text(15, 70, 60, 36, String(working), { size: 30, color: "#3c3c3c", font: NUM, weight: "font_extrabold" }),
+      P.text(15, 104, 120, 14, "WORKING NOW", { size: 10, color: "#707070", font: MONO }),
+      P.box(168, 58, 60, 56).items_start().flex_wrap().gap(P.u(3)).children(cells(P)),
+    ]);
+    const base = tile("t-base", "R", 1141, 719, 240, 120, { ...paper, action: enter(BASE) }, (P) => [
+      icon(P, "stripes-base", 11, 12, 220, 24.7, "#3c3c3c"),
+      P.text(12, 5, 220, 56, "基建", { size: 48, color: "#3c3c3c", font: head }),
+      P.text(15, 70, 215, 22, branch, { size: 14, color: "#3c3c3c", font: MONO, weight: "font_semibold" }),
+      P.text(15, 100, 120, 14, "BRANCH IN PLAY", { size: 10, color: "#707070", font: MONO }),
+      P.box(160, -14, 64, 22).justify_center().gap(P.u(4)).bg(TAN)
+        .child(svg("mods/prts/icon-cell.svg").size(P.u(12)).text_color("#ffffff"))
+        .child(div().font_family(NUM).font_extrabold().text_size(P.u(14)).text_color("#ffffff").child(String(space?.tabs?.length ?? 0))),
+    ]);
+    const depot = tile("t-depot", "R", 1381, 724, 95, 110, { face: "#363636cc", hover: "#444444dd", action: enter(DEPOT) }, (P) => [
+      P.text(28, 10, 60, 28, "倉庫", { size: 20, color: "#eff3f3" }),
+      P.text(28, 48, 60, 36, String(terminals().length), { size: 30, color: GOLD, font: NUM, weight: "font_black" }),
+      P.text(28, 86, 60, 14, "TERMINALS", { size: 9, color: "#9aa0a8", font: MONO }),
+    ]);
+
+    // left cluster -------------------------------------------------------------------------------------------------
+    const a = topAgent(agents());
+    const LINE = { blocked: "需要你回應", done: "已完成，等你查看", working: "正在運行", idle: "待命中" };
+    const MOOD = { blocked: RED, done: GREEN, working: "#1d8fd0", idle: "#6f7b88" };
+    const voice = tile("voice", "L", 43, 599, 450, 100, { face: a ? "#232425e6" : "#232425a0", hover: "#2d2f31f0",
+      action: () => { go("term"); if (a) run("pane.focus", { pane: a.pane }); } }, (P) => [
+      P.poly(0, 0, 4, 100, a ? MOOD[a.status] : "#3a4048"),
+      P.poly(-8, -8, 100, 15, a ? "#c9cc63" : "#6f7b88"),
+      P.text(-2, -8, 90, 15, "VOICE", { size: 12, color: "#ffffff", font: MONO }),
+      P.text(16, 26, 410, 28, a ? `${a.space_name || "-"}　${LINE[a.status] ?? ""}` : "— 目前沒有任何幹員回報 —", { size: 16, color: a ? "#ffffff" : "#ffffff66" }),
+      P.text(16, 56, 410, 20, a ? clean(a.title) || a.program?.name || a.address : "", { size: 12, color: "#ffffff88", font: MONO }),
+    ]);
+    const news = list.filter((x) => x.status === "done" || x.status === "blocked").sort((x, y) => y.seq - x.seq)[0];
+    const newsTile = tile("news", "L", 43, 719, 280, 135, { face: "#d9d9d9", hover: "#e6e6e6",
+      action: news ? () => { go("term"); run("pane.focus", { pane: news.pane }); } : null }, (P) => [
+      P.poly(-8, -6, 139, 15, "#8a200b"),
+      P.text(-2, -6, 130, 15, "BREAKING NEWS", { size: 12, color: "#ffffff", font: MONO }),
+      news
+        ? [P.poly(0, 12, 4, 123, news.status === "blocked" ? RED : GREEN),
+          P.text(16, 18, 250, 28, news.space_name || news.tab_name || "-", { size: 20, color: "#232425", weight: "font_bold" }),
+          P.text(16, 50, 250, 20, news.status === "blocked" ? "需要你回應" : "已完成，等你查看", { size: 14, color: news.status === "blocked" ? RED : "#2e8b46" }),
+          P.text(16, 78, 250, 40, clean(news.title) || news.program?.name || "", { size: 12, color: "#555a60", font: MONO })]
+        : P.text(16, 50, 250, 30, "— 暫無需要注意的事 —", { size: 14, color: "#8a8d90" }),
+    ]);
+    const friends = tile("friends", "L", 343, 719, 150, 65, { face: "#373737", hover: "#454545", action: enter(SQUADS) }, (P) => [
+      P.text(9, 9, 132, 30, "好友", { size: 20, color: "#ffffff", end: true }),
+    ]);
+    const files = tile("files", "L", 343, 789, 150, 65, { face: "#e6e6e4", hover: "#f2f2f0", action: enter(() => drawerTo("d-files")) }, (P) => [
+      P.text(9, 9, 132, 30, "檔案", { size: 20, color: "#373737", end: true }),
+    ]);
+
+    return div().id("stage").relative().size_full()
+      .on_size_change((size, cx) => {
+        if (Math.abs(size.width - this.size.width) > 2 || Math.abs(size.height - this.size.height) > 2) { this.size = size; cx.notify(); }
+      })
+      .child(this.particles(t))
+      .children([dateLine, terminal, squads, ops, dark, dispatch, pending, missions, base, depot, voice, newsTile, friends, files]);
+  }
+
+  // blinking diamond at a tile-local anchor
+  pip(P, lx, ly, tint) {
+    return P.box(lx, ly, 18, 18).child(svg("mods/prts/diamond.svg").size(P.u(18)).text_color(tint).loop("opacity", { from: 0.5, to: 1, period: 1500 }));
   }
 
   footer() {
@@ -693,11 +679,8 @@ export default class Prts extends View {
     switch (role) {
       case "boot": return this.boot();
       case "mission": return this.mission();
-      case "hero": return this.hero(t);
       case "menu": return this.menu();
-      case "voice": return this.voice();
       case "footer": return this.footer();
-      case "spacer": return div().size_full();
       case "nav": return this.nav();
       case "navpop": return this.navpop();
       case "curtain": return curtainView({ phase: this.phase, tip: this.tip, emblem: (w) => this.emblem(w), ZH, WHITE });
