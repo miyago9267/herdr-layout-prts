@@ -16,6 +16,7 @@ import { h_flex, v_flex } from "gpui-base";
 import * as fs from "fs/promises";
 import { missionView, curtainView } from "./overlays.js";
 import { appHome, spaces, agents, panes, terminals, theme, fonts, run, layout, shared, setShared, nextCommand, props, openOverlay, closeOverlay, notify } from "herdr";
+import * as editor from "./editor.js";
 
 const MONO = "Geist Mono";
 const HEAVY = "Avenir Next"; // macOS system face; heavy Latin for MISSION ACCOMPLISHED
@@ -224,7 +225,7 @@ function watchDone() {
   if (hit) openMission(hit);
 }
 
-// Key commands ("prts.<name>" in keys.json): toggle, nav, home, term, squads, roster, missions, base, boot, mission (demo), toast (demo).
+// Key commands ("prts.<name>" in keys.json): editor, focus, close, open (path in /tmp/prts-open-<uid>), toggle, nav, home, term, squads, roster, missions, base, boot, mission (demo), toast (demo).
 function command(c) {
   const jump = { squads: SQUADS, roster: ROSTER, missions: MISSIONS, base: BASE };
   if (c === "toggle") toggle();
@@ -232,6 +233,10 @@ function command(c) {
   else if (c === "boot") openBoot();
   else if (c === "toast") notify({ title: "PRTS 通知預覽", body: "所有通知都會用這張卡片顯示", level: "success" });
   else if (c === "mission") openMission({ pane: null, space_name: "DEMO", title: "mission accomplished preview" });
+  else if (c === "editor") editor.toggle();
+  else if (c === "close") editor.closeKey();
+  else if (c === "focus") editor.swapFocus();
+  else if (c === "open") editor.openTest();
   else if (c === "home" || c === "term") go(c);
   else if (jump[c]) enter(jump[c])();
 }
@@ -321,6 +326,7 @@ export default class Prts extends View {
     if (role === "nav" && !globalThis.__prtsBooted) openBoot();
     cx.timer.every(60000, (cx) => { this.now = new Date(); cx.notify(); });
     // One listener per screen: the HOME strip and the TERMINAL nav band take the toggle key.
+    if (role === "nav") cx.timer.every(500, () => editor.tick());
     if (role === "top" || role === "nav") {
       cx.spawn(async (cx) => {
         for (;;) { const c = await nextCommand(); command(c); cx.notify(); }
@@ -566,7 +572,7 @@ export default class Prts extends View {
     });
     const depot = tile("t-depot", "R", 1381, 724, 95, 110, { face: "#363636cc", hover: "#444444dd", action: enter(DEPOT) }, (P) => {
       P.t(28, 10, 60, 28, "倉庫", { size: 20, color: "#eff3f3" });
-      P.t(28, 48, 60, 36, String(terminals().length), { size: 30, color: GOLD, font: NUM, weight: "font_black", slots: 3 });
+      P.t(28, 48, 60, 36, String(terminals().filter((t) => t.name !== editor.EDITOR).length), { size: 30, color: GOLD, font: NUM, weight: "font_black", slots: 3 });
       P.t(28, 86, 60, 14, "TERMINALS", { size: 9, color: "#9aa0a8", font: MONO });
     });
 

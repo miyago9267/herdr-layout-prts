@@ -1,6 +1,9 @@
 {
   "layout:prts": {
     "cmd-.": "prts.toggle",
-    "cmd-;": "prts.nav"
+    "cmd-;": "prts.nav",
+    "cmd-e": "prts.focus",
+    "cmd-shift-e": "prts.editor",
+    "cmd-w": "prts.close"
   }
 }

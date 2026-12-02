@@ -62,7 +62,7 @@
                       "children": [
                         { "id": "d-spaces", "type": "block", "content": { "mod": "prts-spaces" } },
                         { "id": "d-agents", "type": "block", "content": { "mod": "prts-agents" } },
-                        { "id": "d-files", "type": "block", "content": { "mod": "files" } }
+                        { "id": "d-files", "type": "block", "content": { "mod": "prts-files" } }
                       ]
                     }
                   ]
@@ -77,6 +77,8 @@
                   "children": [
                     { "id": "strip", "type": "block", "size": { "px": 22 }, "window_drag": true,
                       "content": { "mod": "prts-tabs", "props": { "role": "strip" } } },
+                    { "id": "editor", "type": "block", "hidden": true, "min": 120, "size": { "weight": 1 },
+                      "content": { "terminal": "prts-editor" } },
                     { "id": "tabs", "type": "block", "size": { "px": 40 }, "window_drag": true,
                       "content": { "mod": "prts-tabs" } },
                     {

@@ -62,3 +62,12 @@ The API exposes no context usage or token counts, so nothing is mapped to them.
 - 基建 = git branch of the active tab's terminal (`-` when it is not in a repo), click opens Files.
 - 任務 = agents currently working, click opens the agent list.
 - Yellow appears only for a blocked agent ("needs you"); everything else is white, gray and ice blue.
+
+## Editor band
+
+`editor.js`, `editor.sh`, `editor.lua` drive the `editor` block of the layout (one nvim, a tabpage per space).
+
+- `prts.editor` shows or hides the band; `prts.focus` moves focus between the editor and the terminal below; `prts.close` is `cmd-w` (closes the editor buffer when the editor has focus, else `tab.close`); `prts.open` opens the path in `/tmp/prts-open-<uid>.open`.
+- Keys in `keys.json`: `cmd-shift-e`, `cmd-e`, `cmd-w`.
+- The terminal is `hc run --bg --no-parent --name prts-editor`; `editor.sh` keeps it alive, because Herdr removes a layout block whose terminal exits.
+- `mods/prts-files/editor.js` must stay an identical copy of `editor.js` (mods cannot import across folders).

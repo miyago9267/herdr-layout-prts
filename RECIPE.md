@@ -24,6 +24,7 @@ A Herdr layout styled after a tactical-game operator terminal: a HOME screen of 
 - Perspective, after the game's: each cluster is a plane turned about a vertical axis, one projective map (`mapPt` in `main.js`) for x and y: `u = x - x0`, `den = 1 + q*u`, `X = x0 + (1 + q*span)*u/den`, `Y = 470 + (y - 470)*s0/den`. Vertical edges stay vertical; the near side is wider and taller. Right cluster `x0 844, span 668, q -0.00035, s0 0.93` (near side right); left cluster `x0 43, span 450, q 0.00038, s0 1.171` (near side left). Measured on the game screenshot: right heights grow about 1.3-1.45x and the x step about 1.5x from the left to the right edge; left heights shrink to about 0.85-0.89. The faces are `paint_path` quads (exact corners, hover colour changes stay free). Everything else on a tile (text, numbers, stripes, icons, badges, the grid of cells) is one SVG per tile: quads go through the map exactly, each text and icon gets the local affine (Jacobian of the map at its centre). Herdr has no transform API, so the SVG is written to `<app home>/cache/prts/<content hash>.svg` and shown with `image()`; the folder is emptied on init and a layer shows once its file is written (the face is drawn meanwhile). resvg only sees system fonts, so the SVG uses Hiragino Sans 800 (AaXingGui first when installed), Avenir Next for digits and Menlo for mono text. Blinking diamonds and the 需介入 badge are separate SVG layers with an opacity loop. A translucent offset quad is the drop shadow.
 - Footer, 20px: `RHODES ISLAND // PRTS · PRIMITIVE RHODES ISLAND TERMINAL SERVICE`.
 - Background: root gradient `#0b1016` → `#12202c` at 135°, plus an optional still image on node `art`.
+- An editor band above the terminal tabs, hidden until you open a file: one nvim for the whole window, a tabpage per space, with a draggable border between it and the terminal below. The Files drawer (`d-files`) sits on its left; clicking a file opens it there.
 
 ## How it behaves
 
@@ -37,6 +38,11 @@ A Herdr layout styled after a tactical-game operator terminal: a HOME screen of 
 - Notifications (every `notify()` and Herdr's own toasts, e.g. an agent finishing) are drawn by `mods/prts-toast` in the 前往上一次作戰 card style: a 22px dark strip with a blinking diamond and the kind (警報 / 注意 / 行動完成 / PRTS 通知, red / orange / green / blue by level) over a paper slab with a 3px colored left edge, title (Hiragino 15px) and body. They slide in from the right (60px, 260ms) and fade in; click runs the toast's action. The floating 前往上一次作戰 card slides in the same way whenever its agent or state changes.
 - Neither takes the keyboard (they are `window` overlays), so typing continues underneath.
 - Motion is native `.loop` / `.transition`: halftone dots, drifting particles, breathing status dots and rings. The only timer is the clock, once a minute.
+- Clicking a file in Files opens it in the editor (`nvim --server <sock> --remote`, absolute path), shows the band and moves focus into it. Each space gets its own tabpage (`:tcd` to the space folder); switching space shows that space's tabpage, or hides the band if it has none. `:qa` hides the band; the next file starts nvim again.
+- `cmd-shift-e` shows or hides the band, `cmd-e` moves focus between the editor and the terminal below (`pane.go` cannot leave a terminal block), `cmd-w` closes the editor buffer when the editor has focus and is the normal `tab.close` otherwise (stock `cmd-w` would close the tab under the editor). `herdr-app do prts.open` opens the path in `/tmp/prts-open-<uid>.open` (mod commands take no arguments).
+- Remote spaces are not supported: a click there still shows the read-only preview.
+- The Files tree stays on the space folder while the editor has focus.
+- The TERMINALS count on HOME skips the editor terminal.
 
 ## Built from
 
@@ -51,6 +57,7 @@ A Herdr layout styled after a tactical-game operator terminal: a HOME screen of 
 - `mods/prts/geo.svg`: the wireframe sphere, generated (subdivided icosahedron, depth-shaded edges).
 - Art: SVG masks in `mods/prts` (line-art icons, grain, stripes, dots, node circles), all drawn for this layout. No game assets. The designer's HOME marks are `stripes-*.svg`, `current-tag.svg`, `tick-line.svg`, `tick-lines.svg` (masks, tinted by `text_color`). HOME tile faces are `paint_path` quads (`globalThis.window.paint_path`; the `window` import from `herdr` shadows it), warped by `warp()` in `mods/prts/main.js`; one tile table of (x, y, w, h) gives both position and shape.
 - `themes/prts.json`: dark panels, One Dark ANSI colors, accent `#4fc3f7`.
+- `mods/prts-files` is the shipped `files` mod with only the file click changed. `mods/prts/editor.js` (copied into `mods/prts-files`, mods cannot import across folders), `editor.sh` and `editor.lua` run the editor: a core terminal named `prts-editor` started with `hc run --bg --no-parent`, a host script that restarts nvim inside it, and the layout `editor` block `{ "terminal": "prts-editor" }` resolved by name.
 
 ## Watch out
 
@@ -62,6 +69,10 @@ A Herdr layout styled after a tactical-game operator terminal: a HOME screen of 
 - `label.js` is duplicated in both list mods because mods cannot import across folders.
 - If you install by symlinking the mod folders, Herdr does not hot-reload them: switch layouts (or restart) after editing.
 - HOME is scaled by `min(width/1512, height/982)` (clamped 0.5 to 1.4), right cluster anchored to the right edge, left cluster to the left edge. Very narrow windows overlap the two clusters. Titles use AaXingGui when `fonts()` lists it, else Hiragino Sans W8; the gradient fill of the designer's titles is approximated with flat `#3c3c3c`. `paint_path` is not clipped by the element and is not part of hit testing: a tile's click and hover area is its padded bounding box.
+- Needs nvim 0.9 or newer on PATH (`--listen`, `--remote-expr`, Lua), and `hc` on the mod's PATH. nvim's socket is `/tmp/prts-ed-<uid>.sock`, with a fifo beside it.
+- The layout is installed as a copy (`install.sh`; mods are copied too, `--link` symlinks them). Do not symlink `layouts/prts.json`: Herdr writes the layout file when it deletes a block whose terminal ended, and through a symlink that would edit the repo. After changing the repo's layout, rerun `install.sh`.
+- If the `editor` block is deleted anyway (`hc kill prts-editor`, core restart), the `prts` mod puts it back with `layout.set` once per app run, and only when `layouts/prts.json` is not a symlink (otherwise it asks you to run `install.sh`). `layout.set` also drops your saved drawer and tab-bar sizes.
+- A block only attaches to its terminal when the layout loads. The first file opened after the host was (re)started reloads the layout once (switch to `main` and back, about 4 seconds), then shows and focuses the band.
 
 ## Done when
 
@@ -73,3 +84,4 @@ A Herdr layout styled after a tactical-game operator terminal: a HOME screen of 
 - `herdr-app do prts.boot` and `herdr-app do prts.mission` show the splash and the banner, and typing in the terminal still works while they are up.
 - An agent that reports `blocked` makes the diamonds blink and the floating card appear.
 - The TERMINAL screen shows square slab tabs (selected one paper-white), the `作戰終端 //` strip with corner brackets, and a dimmed wallpaper; a blocked agent's tab diamond blinks orange.
+- Clicking a file opens it in the editor band; `--remote-expr 'expand("%:p")'` returns that file. Another space opens its own tabpage, `:qa` hides the band, and closing a tab never kills nvim.
