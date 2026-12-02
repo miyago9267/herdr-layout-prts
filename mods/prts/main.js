@@ -2,7 +2,7 @@
 // One mod, roles picked by props.role:
 //   top     HOME 40px transparent window-drag strip (also hosts the key-command listener)
 //   menu    HOME stage: drifting particles, the date line, and every tile as a warped quad (終端 / 編隊 / 幹員 / 調度 / 待處理 / 任務 / 基建 / 倉庫,
-//           plus the left cards VOICE / BREAKING NEWS / 好友 / 檔案); one-point perspective via warp(), paint_path faces, level text
+//           plus the left cards VOICE / BREAKING NEWS / 好友 / 檔案); projective map per cluster, paint_path faces, SVG layers (text, icons, line art) projected by the map
 //   footer  HOME dim caption line
 //   nav     TERMINAL 48px top bar: back / house buttons, search / settings; house (or cmd-;) opens navpop
 //   navpop  overlay popup under the bar: node map (首頁 編隊 幹員 終端 基建 任務) + 前往上一次作戰 slab at the bottom right
@@ -35,12 +35,58 @@ const GOLD = "#d4b06a";
 const ACCENT = "#4fc3f7";
 const FRAME_W = 1512, FRAME_H = 982; // the designer's HOME frame; every HOME number is in these px
 const HDR = 40, FOOT = 20; // header (window drag) and footer rows around the stage
-// One-point perspective: y shrinks or grows around the horizon yh with distance from x0 (factor 1 there, 1 + k at span away).
-// R: vanishing point to the left (right cluster grows toward the right edge). L: vanishing point to the right.
-const PERSP = { R: { yh: 470, x0: 844, span: 668, k: 0.14 }, L: { yh: 470, x0: 493, span: 458, k: 0.08 } };
-const warp = (g, x, y) => { const p = PERSP[g]; return p.yh + (y - p.yh) * (1 + p.k * Math.abs(x - p.x0) / p.span); };
+// HOME perspective: each cluster is a plane turned about a vertical axis, so one projective map moves x and y together:
+//   u = x - x0, den = 1 + q*u;  X = x0 + (1 + q*span)*u/den;  Y = YH + (y - YH)*s0/den.
+// Vertical edges stay vertical, the near side is wider and taller. The cluster's outer x stays put (X(x0 + span) = x0 + span).
+// R (right cluster): near side on the right, so den shrinks with x (q < 0). L (left cluster): near side on the left (q > 0).
+// Fitted on ref7: R height ratio near/far ~1.3-1.45, X-step ratio ~1.5-1.6; L height ratio ~0.85-0.89 (see RECIPE.md).
+const YH = 470;
+const PERSP = { R: { x0: 844, q: -0.00035, span: 668, s0: 0.93 }, L: { x0: 43, q: 0.00038, span: 450, s0: 1.171 } };
+const mapPt = (g, x, y) => {
+  const p = PERSP[g], u = x - p.x0, den = 1 + p.q * u;
+  return [p.x0 + (1 + p.q * p.span) * u / den, YH + (y - YH) * p.s0 / den];
+};
+// Jacobian at (x, y): [dX/dx, dY/dx, dY/dy] (dX/dy is 0)
+const jac = (g, x, y) => {
+  const p = PERSP[g], den = 1 + p.q * (x - p.x0);
+  return [(1 + p.q * p.span) / (den * den), -(y - YH) * p.s0 * p.q / (den * den), p.s0 / den];
+};
+// SVG layers: per tile one static layer plus one small SVG per changing field (dyn text, per-character numeric slots, pulses), named by
+// content hash, written under <app home>/cache/prts and drawn with image(). Files no tile references any more are deleted.
+// resvg only sees system fonts, so the SVG face names differ from the gpui ones (Geist -> Avenir Next, Geist Mono / Kode Mono -> Menlo).
+const n2 = (v) => Math.round(v * 100) / 100;
+const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const hash = (s) => {
+  let a = 0x811c9dc5, b = 0x1b873593;
+  for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a = Math.imul(a ^ c, 16777619); b = Math.imul(b + c, 2246822519) ^ (b >>> 13); }
+  return (a >>> 0).toString(36) + (b >>> 0).toString(36);
+};
+const WEIGHT = { font_semibold: 600, font_bold: 700, font_extrabold: 800, font_black: 900 };
+const face = (font, weight) => {
+  const w = WEIGHT[weight];
+  if (font === ZH) return `font-family="Hiragino Sans" font-weight="${w ?? 800}"`;
+  if (font === "AaXingGui") return 'font-family="AaXingGui, Hiragino Sans" font-weight="800"';
+  if (font === NUM) return `font-family="Avenir Next" font-weight="${w ?? 800}"`;
+  return `font-family="Menlo" font-weight="${w >= 600 ? 700 : 400}"`;
+};
+// no clip in SVG text: cut the string by estimated advance width instead
+const clip = (str, size, maxW, font) => {
+  let w = 0, out = "";
+  for (const c of str) {
+    const cw = c.codePointAt(0) > 0x2e7f ? size : size * (font === NUM ? 0.62 : 0.6);
+    if (w + cw > maxW) return out.slice(0, -1) + "…";
+    w += cw; out += c;
+  }
+  return out;
+};
+const ICON_FILES = ["current-tag", "tick-line", "tick-lines", "icon-cell", "diamond", "clock", "stripes-squads", "stripes-missions", "stripes-base"];
+const ICONS = {};
+const written = new Set(), inflight = new Set();
+let iconsReady = false;
 let headCache;
 const headFont = () => (headCache ??= fonts().includes("AaXingGui") ? "AaXingGui" : ZH);
+// advance width per em of the digit glyphs (tabular in every face; measured with CoreText), for the per-character slots
+const advance = (font, weight) => font === ZH ? 0.773 : font === "AaXingGui" ? 0.556 : font === NUM ? ((WEIGHT[weight] ?? 800) >= 800 ? 0.7 : 0.646) : 0.602;
 const pad = (n) => String(n).padStart(2, "0");
 
 const PARTICLES = [
@@ -255,6 +301,23 @@ export default class Prts extends View {
       cx.timer.after(close, () => this.dismiss());
       return;
     }
+    if (role === "menu") {
+      cx.spawn(async (cx) => {
+        const dir = `${appHome()}/cache/prts`;
+        try {
+          await fs.mkdir(dir, { recursive: true });
+          for (const n of await fs.readdir(dir)) await fs.unlink(`${dir}/${n}`);
+          for (const n of ICON_FILES) {
+            const txt = await fs.readFile(`${appHome()}/mods/prts/${n}.svg`, "utf8");
+            const m = /<svg[^>]*viewBox="([\d.\s-]+)"[^>]*>([\s\S]*)<\/svg>/.exec(txt);
+            const [, , vw, vh] = m[1].trim().split(/\s+/).map(Number);
+            ICONS[n] = { vw, vh, body: m[2], none: /<svg[^>]*fill="none"/.test(txt) };
+          }
+          iconsReady = true;
+        } catch (_e) { /* no cache dir: HOME keeps its plain faces */ }
+        cx.notify();
+      });
+    }
     if (role === "nav" && !globalThis.__prtsBooted) openBoot();
     cx.timer.every(60000, (cx) => { this.now = new Date(); cx.notify(); });
     // One listener per screen: the HOME strip and the TERMINAL nav band take the toggle key.
@@ -266,8 +329,8 @@ export default class Prts extends View {
   }
 
   // ---- HOME ----------------------------------------------------------------------------------------------------------
-  // One stage block. Every tile is a plate(): a 1512x982-frame rectangle (x, y, w, h) that is warped into a quad by warp(),
-  // so the same numbers place the tile and shape its face. Text and icons stay level and sit at the warped y of their anchor.
+  // One stage block. Every tile is a plate(): a 1512x982-frame rectangle (x, y, w, h) projected by mapPt(). The face is a paint_path quad;
+  // text, icons and line art go into an SVG layer with the map's local affine at each item's centre.
 
   top() {
     return div().size_full();
@@ -285,52 +348,113 @@ export default class Prts extends View {
 
   plate(g, x, y, w, h) {
     const { W, f } = this.view;
-    const ys = [warp(g, x, y), warp(g, x + w, y), warp(g, x, y + h), warp(g, x + w, y + h)];
-    const ox = x - 12, oy = Math.min(ys[0], ys[1]) - 14, bw = w + 24, bh = Math.max(ys[2], ys[3]) + 14 - oy;
-    const rel = (px, py) => [(px - ox) * f, (warp(g, px, py) - oy) * f];
-    const u = (n) => Math.round(n * f);
-    const P = {
-      u, f,
-      frame: (el) => el.absolute().left((g === "R" ? W - (FRAME_W - ox) * f : ox * f)).top(oy * f - HDR).w(bw * f).h(bh * f),
-      // filled quad of a sub-rectangle (tile-local design units)
-      poly: (lx, ly, pw, ph, color) => {
-        const b = PathBuilder.fill();
-        [[lx, ly], [lx + pw, ly], [lx + pw, ly + ph], [lx, ly + ph]].forEach(([a, c], i) => {
-          const [px, py] = rel(x + a, y + c);
-          if (i) b.line_to(px, py); else b.move_to(px, py);
+    const cs = [[x, y], [x + w, y], [x, y + h], [x + w, y + h]].map(([a, b]) => mapPt(g, a, b));
+    const minX = Math.min(...cs.map((c) => c[0])), maxX = Math.max(...cs.map((c) => c[0]));
+    const minY = Math.min(...cs.map((c) => c[1])), maxY = Math.max(...cs.map((c) => c[1]));
+    const M = 36, ox = minX - M, oy = minY - M, bw = maxX - minX + 2 * M, bh = maxY - minY + 2 * M;
+    const rel = (px, py) => { const [X, Y] = mapPt(g, px, py); return [X - ox, Y - oy]; };
+    const newC = (loop) => ({ items: [], x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity, loop });
+    const P = { f, out: newC(), fields: [], lives: [], cur: null, hit: { l: (minX - ox) * f, t: (minY - oy) * f, w: (maxX - minX) * f, h: (maxY - minY) * f } };
+    P.cur = P.out;
+    P.frame = (el) => el.absolute().left(g === "R" ? W - (FRAME_W - ox) * f : ox * f).top(oy * f - HDR).w(bw * f).h(bh * f);
+    // filled quad of a sub-rectangle (tile-local design units), painted as a vector path (hover colour changes are free)
+    P.poly = (lx, ly, pw, ph, color) => {
+      const b = PathBuilder.fill();
+      [[lx, ly], [lx + pw, ly], [lx + pw, ly + ph], [lx, ly + ph]].forEach(([a, c], i) => {
+        const [px, py] = rel(x + a, y + c);
+        if (i) b.line_to(px * f, py * f); else b.move_to(px * f, py * f);
+      });
+      return globalThis.window.paint_path(b.close().build(), color).absolute().left(0).top(0).size_full();
+    };
+    // Items go to the tile's static layer, or (dyn) to a field of their own whose SVG only wraps the item's projected box.
+    // Fields draw after the static layer, in emission order, so anything that must sit above a dyn item is dyn too.
+    P.emit = (s, pts, dyn) => {
+      let c = P.cur;
+      if (dyn && c === P.out) { c = newC(); P.fields.push(c); }
+      c.items.push(s);
+      for (const [px, py] of pts) { c.x0 = Math.min(c.x0, px); c.y0 = Math.min(c.y0, py); c.x1 = Math.max(c.x1, px); c.y1 = Math.max(c.y1, py); }
+    };
+    const boxPts = (lx, ly, bw2, bh2) => [[lx, ly], [lx + bw2, ly], [lx, ly + bh2], [lx + bw2, ly + bh2]].map(([a, c]) => rel(x + a, y + c));
+    // exact quad inside the SVG layer
+    P.q = (lx, ly, pw, ph, fill, extra = "", dyn = false) => {
+      const pts = [[lx, ly], [lx + pw, ly], [lx + pw, ly + ph], [lx, ly + ph]].map(([a, c]) => rel(x + a, y + c));
+      P.emit(`<polygon points="${pts.map((p) => p.map(n2).join(",")).join(" ")}" fill="${fill}" ${extra}/>`, pts, dyn);
+    };
+    // local affine (Jacobian of the map) around the centre of a tile-local box, children drawn in plane units relative to that centre
+    const local = (lx, ly, bw2, bh2, inner, dyn) => {
+      const cx = x + lx + bw2 / 2, cy = y + ly + bh2 / 2;
+      const [a, b, d] = jac(g, cx, cy);
+      const [X, Y] = rel(cx, cy);
+      P.emit(`<g transform="matrix(${n2(a)} ${n2(b)} 0 ${n2(d)} ${n2(X)} ${n2(Y)})">${inner(-bw2 / 2, -bh2 / 2)}</g>`, boxPts(lx, ly, bw2, bh2), dyn);
+    };
+    // text in a level box (lx, ly, bw2, bh2): vertically centred, projected by the local affine.
+    // slots: numeric field, one field per character in fixed slots (right-aligned from the end when `end`), so only slots x charset files exist.
+    P.t = (lx, ly, bw2, bh2, str, o) => {
+      const { size, color, font = ZH, end = false, mid = false, weight, grad = false, dyn = false, slots = 0 } = o;
+      if (str === "" || str == null) return;
+      if (slots) {
+        const adv = size * advance(font, weight), cs = [...String(str)];
+        cs.forEach((ch, i) => {
+          const k = end ? cs.length - 1 - i : i;
+          if (ch !== " " && k < slots) P.t(end ? lx + bw2 - (k + 1) * adv : lx + k * adv, ly, adv, bh2, ch, { ...o, slots: 0, end: false, mid: true, dyn: true });
         });
-        return globalThis.window.paint_path(b.close().build(), color).absolute().left(0).top(0).size_full();
-      },
-      // level box whose top follows the warped edge at its horizontal centre
-      box: (lx, ly, bw2, bh2) => h_flex().absolute().left((x + lx - ox) * f).top(rel(x + lx + bw2 / 2, y + ly)[1]).w(bw2 * f).h(bh2 * f).items_center(),
+        return;
+      }
+      const s = clip(String(str), size, bw2, font);
+      const ax = end ? bw2 : mid ? bw2 / 2 : 0;
+      const anchor = end ? ' text-anchor="end"' : mid ? ' text-anchor="middle"' : "";
+      local(lx, ly, bw2, bh2, (ox2, oy2) =>
+        `<text x="${n2(ox2 + ax)}" y="${n2(oy2 + bh2 / 2 + size * 0.35)}" font-size="${size}" ${face(font, weight)} fill="${grad ? "url(#tg)" : color}"${anchor}>${esc(s)}</text>`, dyn);
     };
-    P.text = (lx, ly, bw2, bh2, str, { size, color, font = ZH, end = false, weight } = {}) => {
-      let d = div().font_family(font).text_size(u(size)).text_color(color).truncate().child(str);
-      if (weight) d = d[weight]();
-      const b = P.box(lx, ly, bw2, bh2);
-      return (end ? b.justify_end() : b).child(d);
+    P.shadow = (lx, ly, bw2, bh2, str, o, off) => { P.t(lx + off, ly + off, bw2, bh2, str, { ...o, color: "#00000080", grad: false }); P.t(lx, ly, bw2, bh2, str, o); };
+    // inlined line-art icon (mods/prts/<file>.svg) recoloured to tint
+    P.i = (file, lx, ly, iw, ih, tint, dyn = false) => {
+      const ic = ICONS[file];
+      if (!ic) return;
+      local(lx, ly, iw, ih, (ox2, oy2) => `<g transform="translate(${n2(ox2)} ${n2(oy2)}) scale(${n2(iw / ic.vw)} ${n2(ih / ic.vh)})"${ic.none ? ' fill="none"' : ""}>${ic.body.replaceAll("#fff", tint)}</g>`, dyn);
     };
-    P.shadow = (lx, ly, bw2, bh2, str, o, off) => [P.text(lx + off / 1, ly + off, bw2, bh2, str, { ...o, color: "#00000080" }), P.text(lx, ly, bw2, bh2, str, o)];
+    // everything drawn inside fn goes to its own SVG layer that pulses
+    P.live = (loop, fn) => { const prev = P.cur; P.cur = newC(loop); fn(); P.lives.push(P.cur); P.cur = prev; };
+    P.pip = (lx, ly, tint) => P.live({ from: 0.5, to: 1, period: 1500 }, () => P.i("diamond", lx, ly, 18, 18, tint));
+    // one layer = one SVG file named by content hash, written on demand and drawn once it exists.
+    // The static layer spans the tile; a field or pulse layer only spans its own items (+4 units).
+    P.layers = () => {
+      const mk = (c, full) => {
+        if (!c.items.length) return null;
+        let l = 0, t = 0, w = bw, h = bh, body = c.items.join("");
+        if (!full) {
+          l = Math.floor(c.x0 - 4); t = Math.floor(c.y0 - 4); w = Math.ceil(c.x1 + 4) - l; h = Math.ceil(c.y1 + 4) - t;
+          body = `<g transform="translate(${-l} ${-t})">${body}</g>`;
+        }
+        const doc = `<svg xmlns="http://www.w3.org/2000/svg" width="${n2(w)}" height="${n2(h)}" viewBox="0 0 ${n2(w)} ${n2(h)}"><defs><linearGradient id="tg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3c3c3c"/><stop offset="1" stop-color="#a2a2a2"/></linearGradient></defs>${body}</svg>`;
+        const name = hash(doc);
+        this.todo.set(name, doc);
+        if (!written.has(name)) return null;
+        const e = image(`cache/prts/${name}.svg`).absolute();
+        return (full ? e.left(0).top(0).size_full() : e.left(l * f).top(t * f).w(w * f).h(h * f));
+      };
+      return [mk(P.out, true), ...P.fields.map((c) => mk(c)), ...P.lives.map((c) => { const e = mk(c); return e ? e.loop("opacity", c.loop) : null; })].filter(Boolean);
+    };
     return P;
   }
 
-  // One hoverable, clickable tile: soft-shadow quad, face quad (slides 4px left on hover), then the kids.
+  // One hoverable, clickable tile: soft-shadow quad, face quad (slides 4px left on hover), the SVG layers, then an exact-size hit box.
   tile(id, g, x, y, w, h, o, build) {
     const P = this.plate(g, x, y, w, h);
     const hv = Boolean(o.action) && this.hov === id;
-    const face = P.poly(0, 0, w, h, hv ? o.hover : o.face);
-    const inner = div().absolute().left(hv ? -P.u(4) : 0).top(0).size_full().child(face).children((build ? build(P) : []).flat().filter(Boolean));
-    let el = P.frame(div().id(id)).child(P.poly(0, 6, w, h, "#00000040")).child(inner);
+    if (build) build(P);
+    const inner = div().absolute().left(hv ? -4 * P.f : 0).top(0).size_full().child(P.poly(0, 0, w, h, hv ? o.hover : o.face)).children(P.layers());
+    let el = P.frame(div()).child(P.poly(0, 6, w, h, "#00000040")).child(inner);
     if (o.action) {
-      el = el.cursor_pointer().on_click(o.action).on_hover((on, cx) => {
+      el = el.child(div().id(id).absolute().left(P.hit.l).top(P.hit.t).w(P.hit.w).h(P.hit.h).cursor_pointer().on_click(o.action).on_hover((on, cx) => {
         if (on) this.hov = id; else if (this.hov === id) this.hov = null;
         cx.notify();
-      });
+      }));
     }
     return el;
   }
 
-  menu() {
+  menu(cx) {
     const t = theme();
     const { space, tab } = activeTab();
     const list = agents();
@@ -345,138 +469,155 @@ export default class Prts extends View {
     const { width: W, height: H } = this.size;
     const f = Math.max(0.5, Math.min(1.4, W / FRAME_W, (H + HDR + FOOT) / FRAME_H));
     this.view = { W, f };
+    this.todo = new Map();
     const head = headFont();
-    const kode = fonts().includes("Kode Mono") ? "Kode Mono" : MONO;
     const d = this.now;
     const stamp = `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
     const tile = (id, g, x, y, w, h, o, build) => this.tile(id, g, x, y, w, h, o, build);
     const paper = { face: "#fbfbfb", hover: "#ffffff" };
     const tan = { face: TAN, hover: TAN_HOVER };
-
-    // svg mask pinned at a tile-local anchor (left follows x, top follows the warped edge there)
-    const icon = (P, file, lx, ly, w, h, tint) => {
-      const b = P.box(lx, ly, w, h);
-      return b.child(svg(`mods/prts/${file}.svg`).w(P.u(w)).h(P.u(h)).text_color(tint));
-    };
+    const title = (P, lx, ly, bw, bh, str, size) => P.shadow(lx, ly, bw, bh, str, { size, color: "#3c3c3c", font: head, grad: true }, 2);
 
     // right cluster ------------------------------------------------------------------------------------------------
     const dateLine = (() => {
       const P = this.plate("R", 915, 150, 597, 20);
-      return P.frame(div())
-        .child(P.poly(0, 15, 178, 3, "#eff3f3"))
-        .child(P.poly(353, 15, 244, 3, "#eff3f3"))
-        .children(P.shadow(188, 5, 170, 22, stamp, { size: 16, color: "#eff3f3", font: kode, weight: "font_bold" }, 2));
+      P.q(0, 15, 178, 3, "#eff3f3");
+      P.q(353, 15, 244, 3, "#eff3f3");
+      P.shadow(188, 5, 170, 22, stamp, { size: 16, color: "#eff3f3", font: "Kode Mono", weight: "font_bold", slots: 16 }, 2);
+      return P.frame(div()).children(P.layers());
     })();
 
-    const terminal = tile("t-start", "R", 915, 189, 597, 200, { ...paper, action: enter(startHere) }, (P) => [
-      P.poly(20, 25, 200, 108, "#3c3c3c"),
-      P.poly(20, 139, 200, 36, "#1c1c1c"),
-      P.shadow(20, 25, 190, 108, String(working), { size: 84, color: "#ffffff", font: head, end: true }, 8),
-      P.text(20, 139, 190, 36, `運行/${list.length}`, { size: 20, color: "#fbfbfb", end: true }),
-      P.text(241, 29, 215, 80, "終端", { size: 78, color: "#3c3c3c", font: head }),
-      icon(P, "current-tag", 243, 112, 81, 32, "#b5c046"),
-      P.text(243, 112, 60, 32, "當前", { size: 20, color: "#ffffff" }),
-      P.text(243, 150, 210, 28, tab?.name ?? "-", { size: 20, color: "#3c3c3c" }),
-      P.text(459, 29, 130, 14, space?.name ?? "", { size: 12, color: "#707070", font: MONO }),
-      P.text(459, 41, 130, 14, (space?.machine ?? "local").toUpperCase(), { size: 12, color: "#707070", font: MONO }),
-      icon(P, "tick-line", 459 + Math.min((space?.name ?? "").length, 10) * 7.3 + 8, 32, 29, 1, "#707070"),
-      icon(P, "tick-lines", 461, 69, 11.5, 11, "#707070"),
-      P.box(440, 4, 150, 18).justify_end().gap(P.u(5))
-        .child(div().font_family(MONO).text_size(P.u(12)).font_semibold().text_color(color).child(st.label))
-        .child(svg("mods/prts/diamond.svg").size(P.u(12)).text_color(color).loop("opacity", { from: 0.3, to: 1, period: st.period })),
-    ]);
+    const terminal = tile("t-start", "R", 915, 189, 597, 200, { ...paper, action: enter(startHere) }, (P) => {
+      P.q(20, 25, 200, 108, "#3c3c3c");
+      P.q(20, 139, 200, 36, "#1c1c1c");
+      P.shadow(20, 25, 190, 108, String(working), { size: 84, color: "#ffffff", font: head, end: true, slots: 3 }, 8);
+      P.t(20, 139, 190, 36, `運行/${list.length}`, { size: 20, color: "#fbfbfb", end: true, dyn: true });
+      title(P, 241, 29, 215, 80, "終端", 78);
+      P.i("current-tag", 243, 112, 81, 32, "#b5c046");
+      P.t(243, 112, 60, 32, "當前", { size: 20, color: "#ffffff" });
+      P.t(243, 150, 210, 28, tab?.name ?? "-", { size: 20, color: "#3c3c3c", dyn: true });
+      P.t(459, 29, 130, 14, space?.name ?? "", { size: 12, color: "#707070", font: MONO, dyn: true });
+      P.t(459, 41, 130, 14, (space?.machine ?? "local").toUpperCase(), { size: 12, color: "#707070", font: MONO, dyn: true });
+      P.i("tick-line", 459 + Math.min((space?.name ?? "").length, 10) * 7.3 + 8, 32, 29, 1, "#707070", true);
+      P.i("tick-lines", 461, 69, 11.5, 11, "#707070");
+      P.t(440, 4, 133, 18, st.label, { size: 12, color, font: MONO, weight: "font_semibold", end: true, dyn: true });
+      P.live({ from: 0.3, to: 1, period: st.period }, () => P.i("diamond", 578, 7, 12, 12, color));
+    });
 
-    const countLine = (P, value, caption, ly) => [
-      P.text(15, ly, 90, 40, value, { size: 34, color: "#3c3c3c", font: NUM, weight: "font_extrabold" }),
-      P.text(15 + 56, ly + 10, 190, 20, caption, { size: 11, color: "#707070", font: MONO }),
-    ];
-    const squads = tile("t-squads", "R", 844, 409, 269, 135, { ...paper, action: enter(SQUADS) }, (P) => [
-      icon(P, "stripes-squads", 11, 12, 248, 56.5, "#3c3c3c"),
-      P.text(15, 0, 240, 64, "編隊", { size: 60, color: "#3c3c3c", font: head }),
-      countLine(P, String(sp.length), "LINE UP THE SQUADS", 92),
-      attention ? this.pip(P, 238, -6, ORANGE) : null,
-    ]);
-    const ops = tile("t-ops", "R", 1140, 409, 269, 135, { ...paper, action: enter(ROSTER) }, (P) => [
-      icon(P, "stripes-squads", 11, 12, 248, 56.5, "#3c3c3c"),
-      P.text(15, 0, 240, 64, "幹員", { size: 60, color: "#3c3c3c", font: head }),
-      P.text(15, 64, 150, 24, "角色管理", { size: 20, color: "#b69766" }),
-      countLine(P, String(list.length), "ROSTER AND REPORTS", 92),
-      blocked + done > 0 ? this.pip(P, 238, -6, ORANGE) : null,
-    ]);
+    const countLine = (P, value, caption, ly) => {
+      P.t(15, ly, 90, 40, value, { size: 34, color: "#3c3c3c", font: NUM, weight: "font_extrabold", slots: 3 });
+      P.t(15 + 56, ly + 10, 190, 20, caption, { size: 11, color: "#707070", font: MONO });
+    };
+    const squads = tile("t-squads", "R", 844, 409, 269, 135, { ...paper, action: enter(SQUADS) }, (P) => {
+      P.i("stripes-squads", 11, 12, 248, 56.5, "#3c3c3c");
+      title(P, 15, 0, 240, 64, "編隊", 60);
+      countLine(P, String(sp.length), "LINE UP THE SQUADS", 92);
+      if (attention) P.pip(238, -6, ORANGE);
+    });
+    const ops = tile("t-ops", "R", 1140, 409, 269, 135, { ...paper, action: enter(ROSTER) }, (P) => {
+      P.i("stripes-squads", 11, 12, 248, 56.5, "#3c3c3c");
+      title(P, 15, 0, 240, 64, "幹員", 60);
+      P.t(15, 64, 150, 24, "角色管理", { size: 20, color: "#b69766" });
+      countLine(P, String(list.length), "ROSTER AND REPORTS", 92);
+      if (blocked + done > 0) P.pip(238, -6, ORANGE);
+    });
     const dark = tile("t-dark", "R", 1422, 409, 90, 135, { face: "#232425cc", hover: "#232425cc" });
 
-    const dispatch = tile("t-dispatch", "R", 949, 564, 240, 135, { ...tan, action: enter(MISSIONS) }, (P) => [
-      P.text(9, 78, 225, 56, "調度", { size: 48, color: "#eff3f3", font: head }),
-    ]);
-    const cell = (P, lx, label, n) => P.box(lx, 84, 110, 40).gap(P.u(8))
-      .child(div().font_family(ZH).text_size(P.u(20)).text_color("#eff3f3").child(label))
-      .child(div().font_family(NUM).font_extrabold().text_size(P.u(30)).text_color("#ffffff").child(String(n)));
-    const pending = tile("t-pending", "R", 1189, 564, 303, 135, { ...tan, action: enter(MISSIONS) }, (P) => [
-      P.poly(0, 5, 298, 29, "#2a2318"),
-      P.text(36, 8, 200, 24, "待處理", { size: 20, color: "#eff3f3", weight: "font_bold" }),
-      cell(P, 36, "等待", blocked),
-      cell(P, 188, "完成", done),
-      blocked > 0
-        ? [P.box(218, -14, 80, 22).justify_center().gap(P.u(4)).bg(RED).child(svg("mods/prts/clock.svg").size(P.u(12)).text_color("#ffffff"))
-          .child(div().font_family(ZH).text_size(P.u(12)).text_color("#ffffff").child(`需介入 ${blocked}`)).loop("opacity", { from: 0.8, to: 1, period: 900 }),
-          this.pip(P, 190, -22, ORANGE)]
-        : P.box(218, -14, 80, 22).justify_center().bg("#3a2a18")
-          .child(div().font_family(ZH).text_size(P.u(12)).text_color("#e8d3ae").child("全員正常")),
-    ]);
+    const dispatch = tile("t-dispatch", "R", 949, 564, 240, 135, { ...tan, action: enter(MISSIONS) }, (P) => {
+      P.shadow(9, 78, 225, 56, "調度", { size: 48, color: "#eff3f3", font: head }, 2);
+    });
+    const cell = (P, lx, label, n) => {
+      P.t(lx, 84, 44, 40, label, { size: 20, color: "#eff3f3" });
+      P.t(lx + 52, 84, 56, 40, String(n), { size: 30, color: "#ffffff", font: NUM, weight: "font_extrabold", slots: 3 });
+    };
+    const pending = tile("t-pending", "R", 1189, 564, 303, 135, { ...tan, action: enter(MISSIONS) }, (P) => {
+      P.q(0, 5, 298, 29, "#2a2318");
+      P.t(36, 8, 200, 24, "待處理", { size: 20, color: "#eff3f3", weight: "font_bold" });
+      cell(P, 36, "等待", blocked);
+      cell(P, 188, "完成", done);
+      if (blocked > 0) {
+        P.live({ from: 0.8, to: 1, period: 900 }, () => {
+          P.q(218, -14, 80, 22, RED);
+          P.i("clock", 224, -9, 12, 12, "#ffffff");
+          P.t(240, -14, 56, 22, `需介入 ${blocked}`, { size: 12, color: "#ffffff" });
+        });
+        P.pip(190, -22, ORANGE);
+      } else {
+        P.q(218, -14, 80, 22, "#3a2a18", "", true);
+        P.t(218, -14, 80, 22, "全員正常", { size: 12, color: "#e8d3ae", mid: true, dyn: true });
+      }
+    });
 
-    const cells = (P) => Array.from({ length: 9 }, (_, i) => svg("mods/prts/icon-cell.svg").size(P.u(15)).text_color(i < working ? "#1d8fd0" : LINE_ART));
-    const missions = tile("t-missions", "R", 881, 719, 240, 120, { ...paper, action: enter(MISSIONS) }, (P) => [
-      icon(P, "stripes-missions", 11, 12, 220, 40, "#3c3c3c"),
-      P.text(11, 5, 220, 56, "任務", { size: 48, color: "#3c3c3c", font: head }),
-      P.text(15, 70, 60, 36, String(working), { size: 30, color: "#3c3c3c", font: NUM, weight: "font_extrabold" }),
-      P.text(15, 104, 120, 14, "WORKING NOW", { size: 10, color: "#707070", font: MONO }),
-      P.box(168, 58, 60, 56).items_start().flex_wrap().gap(P.u(3)).children(cells(P)),
-    ]);
-    const base = tile("t-base", "R", 1141, 719, 240, 120, { ...paper, action: enter(BASE) }, (P) => [
-      icon(P, "stripes-base", 11, 12, 220, 24.7, "#3c3c3c"),
-      P.text(12, 5, 220, 56, "基建", { size: 48, color: "#3c3c3c", font: head }),
-      P.text(15, 70, 215, 22, branch, { size: 14, color: "#3c3c3c", font: MONO, weight: "font_semibold" }),
-      P.text(15, 100, 120, 14, "BRANCH IN PLAY", { size: 10, color: "#707070", font: MONO }),
-      P.box(160, -14, 64, 22).justify_center().gap(P.u(4)).bg(TAN)
-        .child(svg("mods/prts/icon-cell.svg").size(P.u(12)).text_color("#ffffff"))
-        .child(div().font_family(NUM).font_extrabold().text_size(P.u(14)).text_color("#ffffff").child(String(space?.tabs?.length ?? 0))),
-    ]);
-    const depot = tile("t-depot", "R", 1381, 724, 95, 110, { face: "#363636cc", hover: "#444444dd", action: enter(DEPOT) }, (P) => [
-      P.text(28, 10, 60, 28, "倉庫", { size: 20, color: "#eff3f3" }),
-      P.text(28, 48, 60, 36, String(terminals().length), { size: 30, color: GOLD, font: NUM, weight: "font_black" }),
-      P.text(28, 86, 60, 14, "TERMINALS", { size: 9, color: "#9aa0a8", font: MONO }),
-    ]);
+    const missions = tile("t-missions", "R", 881, 719, 240, 120, { ...paper, action: enter(MISSIONS) }, (P) => {
+      P.i("stripes-missions", 11, 12, 220, 40, "#3c3c3c");
+      title(P, 11, 5, 220, 56, "任務", 48);
+      P.t(15, 70, 60, 36, String(working), { size: 30, color: "#3c3c3c", font: NUM, weight: "font_extrabold", slots: 3 });
+      P.t(15, 104, 120, 14, "WORKING NOW", { size: 10, color: "#707070", font: MONO });
+      for (let i = 0; i < 9; i++) P.i("icon-cell", 168 + (i % 3) * 18, 58 + Math.floor(i / 3) * 18, 15, 15, i < working ? "#1d8fd0" : LINE_ART, true);
+    });
+    const base = tile("t-base", "R", 1141, 719, 240, 120, { ...paper, action: enter(BASE) }, (P) => {
+      P.i("stripes-base", 11, 12, 220, 24.7, "#3c3c3c");
+      title(P, 12, 5, 220, 56, "基建", 48);
+      P.t(15, 70, 215, 22, branch, { size: 14, color: "#3c3c3c", font: MONO, weight: "font_semibold", dyn: true });
+      P.t(15, 100, 120, 14, "BRANCH IN PLAY", { size: 10, color: "#707070", font: MONO });
+      P.q(160, -14, 64, 22, TAN);
+      P.i("icon-cell", 170, -9, 12, 12, "#ffffff");
+      P.t(186, -14, 36, 22, String(space?.tabs?.length ?? 0), { size: 14, color: "#ffffff", font: NUM, weight: "font_extrabold", slots: 3 });
+    });
+    const depot = tile("t-depot", "R", 1381, 724, 95, 110, { face: "#363636cc", hover: "#444444dd", action: enter(DEPOT) }, (P) => {
+      P.t(28, 10, 60, 28, "倉庫", { size: 20, color: "#eff3f3" });
+      P.t(28, 48, 60, 36, String(terminals().length), { size: 30, color: GOLD, font: NUM, weight: "font_black", slots: 3 });
+      P.t(28, 86, 60, 14, "TERMINALS", { size: 9, color: "#9aa0a8", font: MONO });
+    });
 
     // left cluster -------------------------------------------------------------------------------------------------
     const a = topAgent(agents());
     const LINE = { blocked: "需要你回應", done: "已完成，等你查看", working: "正在運行", idle: "待命中" };
     const MOOD = { blocked: RED, done: GREEN, working: "#1d8fd0", idle: "#6f7b88" };
     const voice = tile("voice", "L", 43, 599, 450, 100, { face: a ? "#232425e6" : "#232425a0", hover: "#2d2f31f0",
-      action: () => { go("term"); if (a) run("pane.focus", { pane: a.pane }); } }, (P) => [
-      P.poly(0, 0, 4, 100, a ? MOOD[a.status] : "#3a4048"),
-      P.poly(-8, -8, 100, 15, a ? "#c9cc63" : "#6f7b88"),
-      P.text(-2, -8, 90, 15, "VOICE", { size: 12, color: "#ffffff", font: MONO }),
-      P.text(16, 26, 410, 28, a ? `${a.space_name || "-"}　${LINE[a.status] ?? ""}` : "— 目前沒有任何幹員回報 —", { size: 16, color: a ? "#ffffff" : "#ffffff66" }),
-      P.text(16, 56, 410, 20, a ? clean(a.title) || a.program?.name || a.address : "", { size: 12, color: "#ffffff88", font: MONO }),
-    ]);
+      action: () => { go("term"); if (a) run("pane.focus", { pane: a.pane }); } }, (P) => {
+      P.q(0, 0, 4, 100, a ? MOOD[a.status] : "#3a4048", "", true);
+      P.q(-8, -8, 100, 15, a ? "#c9cc63" : "#6f7b88", "", true);
+      P.t(-2, -8, 90, 15, "VOICE", { size: 12, color: "#ffffff", font: MONO, dyn: true });
+      P.t(16, 26, 410, 28, a ? `${a.space_name || "-"}　${LINE[a.status] ?? ""}` : "— 目前沒有任何幹員回報 —", { size: 16, color: a ? "#ffffff" : "#ffffff66", dyn: true });
+      P.t(16, 56, 410, 20, a ? clean(a.title) || a.program?.name || a.address : "", { size: 12, color: "#ffffff88", font: MONO, dyn: true });
+    });
     const news = list.filter((x) => x.status === "done" || x.status === "blocked").sort((x, y) => y.seq - x.seq)[0];
     const newsTile = tile("news", "L", 43, 719, 280, 135, { face: "#d9d9d9", hover: "#e6e6e6",
-      action: news ? () => { go("term"); run("pane.focus", { pane: news.pane }); } : null }, (P) => [
-      P.poly(-8, -6, 139, 15, "#8a200b"),
-      P.text(-2, -6, 130, 15, "BREAKING NEWS", { size: 12, color: "#ffffff", font: MONO }),
-      news
-        ? [P.poly(0, 12, 4, 123, news.status === "blocked" ? RED : GREEN),
-          P.text(16, 18, 250, 28, news.space_name || news.tab_name || "-", { size: 20, color: "#232425", weight: "font_bold" }),
-          P.text(16, 50, 250, 20, news.status === "blocked" ? "需要你回應" : "已完成，等你查看", { size: 14, color: news.status === "blocked" ? RED : "#2e8b46" }),
-          P.text(16, 78, 250, 40, clean(news.title) || news.program?.name || "", { size: 12, color: "#555a60", font: MONO })]
-        : P.text(16, 50, 250, 30, "— 暫無需要注意的事 —", { size: 14, color: "#8a8d90" }),
-    ]);
-    const friends = tile("friends", "L", 343, 719, 150, 65, { face: "#373737", hover: "#454545", action: enter(SQUADS) }, (P) => [
-      P.text(9, 9, 132, 30, "好友", { size: 20, color: "#ffffff", end: true }),
-    ]);
-    const files = tile("files", "L", 343, 789, 150, 65, { face: "#e6e6e4", hover: "#f2f2f0", action: enter(() => drawerTo("d-files")) }, (P) => [
-      P.text(9, 9, 132, 30, "檔案", { size: 20, color: "#373737", end: true }),
-    ]);
+      action: news ? () => { go("term"); run("pane.focus", { pane: news.pane }); } : null }, (P) => {
+      P.q(-8, -6, 139, 15, "#8a200b");
+      P.t(-2, -6, 130, 15, "BREAKING NEWS", { size: 12, color: "#ffffff", font: MONO });
+      if (news) {
+        P.q(0, 12, 4, 123, news.status === "blocked" ? RED : GREEN, "", true);
+        P.t(16, 18, 250, 28, news.space_name || news.tab_name || "-", { size: 20, color: "#232425", weight: "font_bold", dyn: true });
+        P.t(16, 50, 250, 20, news.status === "blocked" ? "需要你回應" : "已完成，等你查看", { size: 14, color: news.status === "blocked" ? RED : "#2e8b46", dyn: true });
+        P.t(16, 78, 250, 40, clean(news.title) || news.program?.name || "", { size: 12, color: "#555a60", font: MONO, dyn: true });
+      } else P.t(16, 50, 250, 30, "— 暫無需要注意的事 —", { size: 14, color: "#8a8d90", dyn: true });
+    });
+    const friends = tile("friends", "L", 343, 719, 150, 65, { face: "#373737", hover: "#454545", action: enter(SQUADS) }, (P) => {
+      P.t(9, 9, 132, 30, "好友", { size: 20, color: "#ffffff", end: true });
+    });
+    const files = tile("files", "L", 343, 789, 150, 65, { face: "#e6e6e4", hover: "#f2f2f0", action: enter(() => drawerTo("d-files")) }, (P) => {
+      P.t(9, 9, 132, 30, "檔案", { size: 20, color: "#373737", end: true });
+    });
+
+    // write the layers that do not exist yet (each one redraws the stage when it lands) and delete the files no tile references any more
+    if (iconsReady) {
+      for (const [name, doc] of this.todo) {
+        if (written.has(name) || inflight.has(name)) continue;
+        inflight.add(name);
+        cx.spawn(async (cx) => {
+          try { await fs.writeFile(`${appHome()}/cache/prts/${name}.svg`, doc); written.add(name); } catch (_e) { /* cache dir missing */ }
+          inflight.delete(name);
+          cx.notify();
+        });
+      }
+      for (const name of [...written]) {
+        if (this.todo.has(name)) continue;
+        written.delete(name);
+        fs.unlink(`${appHome()}/cache/prts/${name}.svg`).catch(() => {});
+      }
+    }
 
     return div().id("stage").relative().size_full()
       .on_size_change((size, cx) => {
@@ -484,11 +625,6 @@ export default class Prts extends View {
       })
       .child(this.particles(t))
       .children([dateLine, terminal, squads, ops, dark, dispatch, pending, missions, base, depot, voice, newsTile, friends, files]);
-  }
-
-  // blinking diamond at a tile-local anchor
-  pip(P, lx, ly, tint) {
-    return P.box(lx, ly, 18, 18).child(svg("mods/prts/diamond.svg").size(P.u(18)).text_color(tint).loop("opacity", { from: 0.5, to: 1, period: 1500 }));
   }
 
   footer() {
@@ -679,7 +815,7 @@ export default class Prts extends View {
     switch (role) {
       case "boot": return this.boot();
       case "mission": return this.mission();
-      case "menu": return this.menu();
+      case "menu": return this.menu(cx);
       case "footer": return this.footer();
       case "nav": return this.nav();
       case "navpop": return this.navpop();

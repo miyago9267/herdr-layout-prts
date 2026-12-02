@@ -15,7 +15,7 @@ Note: 幹員 / 任務 set the shared `agents.sort` (grouped / priority), which t
 Floating `lastop` ("前往上一次作戰") appears bottom-right only while another agent is blocked or done; click focuses it.
 HOME VOICE card = the most urgent agent (blocked > done > working > idle, newest first): space name + terminal title; dim when no agent exists.
 HOME BREAKING NEWS card = the newest agent (by `seq`) that is done or blocked: space name and title; a dim line when there is none.
-HOME geometry: one stage block; each tile is a `paint_path` quad warped by `warp()` (one-point perspective, `PERSP` at the top of `main.js`: right cluster `k` 0.14, left cluster `k` 0.08, horizon y=470 of the 1512x982 design frame). Text stays level.
+HOME geometry: one stage block; each cluster has one projective map (`PERSP`, `mapPt`, `jac` at the top of `main.js`, horizon y=470 of the 1512x982 design frame). Tile faces are `paint_path` quads; text, numbers, stripes, icons and badges are one static SVG per tile plus one small SVG per changing field (names; numbers one file per character slot) projected by the map's local affine, written to `<app home>/cache/prts/<hash>.svg` and shown with `image()` (files no tile references are deleted; the folder is cleared on init).
 
 Switch: `herdr-app do layout.switch '{"name":"prts"}'` (ctrl-shift-l cycles). Back: `... '{"name":"main"}'`.
 
